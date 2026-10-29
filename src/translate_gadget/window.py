@@ -17,8 +17,9 @@ from translate_gadget.utils import detect_language
 
 # 邻近色色相偏移（度）
 ANALOGOUS_OFFSET = 30
-# 采样边距（像素）：窗口四周保留的全透明区域宽度
-SAMPLE_MARGIN = 20
+# 采样边距范围（像素）：窗口四周保留的全透明区域宽度，根据窗口大小动态计算
+SAMPLE_MARGIN_MIN = 6
+SAMPLE_MARGIN_MAX = 20
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +123,9 @@ class MainWindow(QWidget):
     def _setup_ui(self) -> None:
         """初始化界面布局"""
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(SAMPLE_MARGIN, SAMPLE_MARGIN, SAMPLE_MARGIN, SAMPLE_MARGIN)
+        margin = self._calc_sample_margin()
+        layout.setContentsMargins(margin, margin, margin, margin)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
 
         # 输入框
         self.input_edit = QLineEdit()
@@ -158,9 +161,15 @@ class MainWindow(QWidget):
     
     def _clear_input(self) -> None:
         """清空输入框和翻译结果"""
+        # 保存当前窗口位置，避免清空后布局重算导致窗口偏移
+        current_pos = self.pos()
         self.input_edit.clear()
         self.result_label.clear()
         self.result_label.setVisible(False)
+        # result_label 隐藏后重新调整窗口尺寸，使窗口收缩到初始状态
+        self._adjust_input_width()
+        # 恢复窗口到原来的位置
+        QTimer.singleShot(50, lambda: self.move(current_pos))
 
     def _open_settings(self) -> None:
         """打开设置对话框"""
@@ -177,6 +186,25 @@ class MainWindow(QWidget):
         geometry = screen.availableGeometry()
         self.move(geometry.x(), geometry.y())
 
+    def _calc_sample_margin(self) -> int:
+        """根据当前窗口大小动态计算采样边距，窗口越小边距越小"""
+        w = self.width()
+        h = self.height()
+        if w <= 0 or h <= 0:
+            return SAMPLE_MARGIN_MAX
+        # 取窗口较短边的 10% 作为边距，限制在 [MIN, MAX] 范围内
+        return max(SAMPLE_MARGIN_MIN, min(SAMPLE_MARGIN_MAX, min(w, h) // 10))
+
+    def resizeEvent(self, event) -> None:
+        """窗口大小变化时，动态调整采样边距"""
+        super().resizeEvent(event)
+        new_margin = self._calc_sample_margin()
+        layout = self.layout()
+        if layout is not None:
+            cur = layout.contentsMargins()
+            if cur.left() != new_margin:
+                layout.setContentsMargins(new_margin, new_margin, new_margin, new_margin)
+
     def _adjust_input_width(self) -> None:
         """根据文本内容自动调整输入框宽度，保证内容完整展示"""
         text = self.input_edit.text() or self.input_edit.placeholderText()
@@ -186,6 +214,7 @@ class MainWindow(QWidget):
         padding = 4 * 2 + 1 * 2 + 8  # padding + border + 余量
         new_width = max(200, text_width + padding)
         self.input_edit.setFixedWidth(new_width)
+        self.adjustSize()
 
     def _adjust_result_width(self) -> None:
         """根据翻译结果文本内容自动调整结果区域宽度"""
@@ -197,6 +226,7 @@ class MainWindow(QWidget):
         text_width = fm.horizontalAdvance(text)
         padding = 4 * 2 + 1 * 2 + 8
         self.result_label.setFixedWidth(max(200, text_width + padding))
+        self.adjustSize()
 
     def show_and_focus(self) -> None:
         """显示窗口并聚焦输入框（由热键回调调用）"""
