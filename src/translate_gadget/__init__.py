@@ -1,6 +1,14 @@
 """Translate Gadget - 桌面翻译小工具"""
 
-__version__ = "0.1.0"
+from importlib.metadata import PackageNotFoundError, version
+
+from translate_gadget.utils import ICON_PATH
+
+# 版本号由 git tag 通过 hatch-vcs 推导，无需手工修改
+try:
+    __version__ = version("translate-gadget")
+except PackageNotFoundError:  # 未安装（直接从源码树运行）时的兜底
+    __version__ = "0.0.0"
 
 
 def main() -> None:
@@ -23,19 +31,19 @@ def main() -> None:
     from PySide6.QtWidgets import QApplication, QDialog
 
     from translate_gadget.config import ConfigManager
-    from translate_gadget.translator import AliTranslator
-    from translate_gadget.window import MainWindow
     from translate_gadget.settings_dialog import SettingsDialog
+    from translate_gadget.translator import AliTranslator
     from translate_gadget.tray import TrayIcon
+    from translate_gadget.window import MainWindow
 
     app = QApplication(sys.argv)
     app.setApplicationName("Translate Gadget")
-    app.setApplicationVersion("0.1.0")
+    app.setApplicationVersion(__version__)
     app.setOrganizationName("TranslateGadget")
     app.setQuitOnLastWindowClosed(False)  # 关闭主窗口时不退出，由托盘控制
 
     # 设置应用图标（任务栏和窗口标题栏）
-    app.setWindowIcon(QIcon("assets/icon.svg"))
+    app.setWindowIcon(QIcon(ICON_PATH))
 
     config_manager = ConfigManager()
 

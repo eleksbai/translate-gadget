@@ -1,6 +1,13 @@
 """工具函数模块"""
 
 import re
+from pathlib import Path
+
+# 包内资源目录，保证从 PyPI 安装后（site-packages）依然能定位到文件
+RESOURCE_DIR = Path(__file__).parent / "resources"
+
+# 应用图标与托盘图标路径
+ICON_PATH = str(RESOURCE_DIR / "icon.svg")
 
 
 def detect_language(text: str) -> str:

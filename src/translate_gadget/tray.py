@@ -3,6 +3,8 @@
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
+from translate_gadget.utils import ICON_PATH
+
 
 class TrayIcon(QSystemTrayIcon):
     """系统托盘图标"""
@@ -18,7 +20,7 @@ class TrayIcon(QSystemTrayIcon):
         self._on_quit = on_quit
 
         # 使用自定义图标
-        self.setIcon(QIcon("assets/icon.svg"))
+        self.setIcon(QIcon(ICON_PATH))
         self.setToolTip("Translate Gadget")
 
         self._setup_menu()
