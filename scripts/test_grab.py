@@ -2,9 +2,10 @@
 """测试 QScreen.grabWindow(0) 在当前 Wayland/X11 环境下是否可用"""
 
 import sys
-from PySide6.QtCore import QTimer, Qt
+
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QPixmap
-from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QLabel, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout, QWidget
 
 
 class TestWindow(QWidget):
@@ -112,8 +113,7 @@ class TestWindow(QWidget):
 
         if pixmap is None or pixmap.isNull():
             self.status_label.setText(
-                f"第 {self._count} 次：<b style='color:red'>失败</b> — "
-                "连续截屏不可用"
+                f"第 {self._count} 次：<b style='color:red'>失败</b> — 连续截屏不可用"
             )
             self._timer.stop()
             self._timer = None
@@ -121,8 +121,7 @@ class TestWindow(QWidget):
             return
 
         self.status_label.setText(
-            f"第 {self._count} 次截屏成功 | "
-            f"{pixmap.width()}×{pixmap.height()}"
+            f"第 {self._count} 次截屏成功 | {pixmap.width()}×{pixmap.height()}"
         )
         self._show_thumbnail(pixmap)
 

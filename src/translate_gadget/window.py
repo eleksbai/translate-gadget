@@ -5,8 +5,16 @@ import colorsys
 import logging
 import time
 
-from PySide6.QtCore import QThread, Signal, Qt, QEvent, QPoint, QTimer
-from PySide6.QtGui import QShortcut, QKeySequence, QColor, QGuiApplication, QFontMetrics, QPainter, QPen
+from PySide6.QtCore import QEvent, QPoint, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import (
+    QColor,
+    QFontMetrics,
+    QGuiApplication,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QLineEdit,
     QVBoxLayout,
@@ -15,8 +23,6 @@ from PySide6.QtWidgets import (
 
 from translate_gadget.utils import detect_language
 
-# 邻近色色相偏移（度）
-ANALOGOUS_OFFSET = 30
 # 采样边距范围（像素）：窗口四周保留的全透明区域宽度，根据窗口大小动态计算
 SAMPLE_MARGIN_MIN = 6
 SAMPLE_MARGIN_MAX = 20
@@ -41,9 +47,7 @@ class _TranslateWorker(QThread):
         try:
             loop = asyncio.new_event_loop()
             result = loop.run_until_complete(
-                self._translator.translate(
-                    self._text, self._source_lang, self._target_lang
-                )
+                self._translator.translate(self._text, self._source_lang, self._target_lang)
             )
             loop.close()
             self.finished.emit(result)
@@ -84,10 +88,7 @@ class MainWindow(QWidget):
 
     def _setup_window_flags(self) -> None:
         """配置窗口属性：无边框、置顶、透明"""
-        self.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint
-        )
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         # 确保窗口可以接收输入法事件
         self.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled, True)
@@ -154,11 +155,12 @@ class MainWindow(QWidget):
         # F4 打开设置页面
         shortcut = QShortcut(QKeySequence(Qt.Key.Key_F4), self)
         shortcut.activated.connect(self._open_settings)
-        
+
         # Ctrl+Enter 清空输入框和翻译结果
-        clear_shortcut = QShortcut(QKeySequence(Qt.KeyboardModifier.ControlModifier | Qt.Key.Key_Return), self)
+        clear_seq = QKeySequence(Qt.KeyboardModifier.ControlModifier | Qt.Key.Key_Return)
+        clear_shortcut = QShortcut(clear_seq, self)
         clear_shortcut.activated.connect(self._clear_input)
-    
+
     def _clear_input(self) -> None:
         """清空输入框和翻译结果"""
         # 保存当前窗口位置，避免清空后布局重算导致窗口偏移
@@ -268,7 +270,7 @@ class MainWindow(QWidget):
         self._sampled_bg_color = (r, g, b)
         self._current_hue, self._current_sat, self._current_light = self._rgb_to_hsl(r, g, b)
         self._dark_bg = self._current_light < 0.5
-        self._apply_analogous_scheme()
+        self._apply_color_scheme()
         t5 = time.perf_counter()
 
         logger.debug(
@@ -278,8 +280,12 @@ class MainWindow(QWidget):
             (t2 - t1) * 1000,
             (t4 - t3) * 1000,
             (t5 - t4) * 1000,
-            r, g, b,
-            self._current_hue, self._current_sat, self._current_light,
+            r,
+            g,
+            b,
+            self._current_hue,
+            self._current_sat,
+            self._current_light,
             self._dark_bg,
         )
 
@@ -304,10 +310,10 @@ class MainWindow(QWidget):
 
         # 四个不重叠的边距矩形: (x1, y1, x2, y2)
         rects = [
-            (0, 0, w, mt),                   # 上边距
-            (0, h - mb, w, h),               # 下边距
-            (0, mt, ml, h - mb),             # 左边距（排除上下角）
-            (w - mr, mt, w, h - mb),         # 右边距（排除上下角）
+            (0, 0, w, mt),  # 上边距
+            (0, h - mb, w, h),  # 下边距
+            (0, mt, ml, h - mb),  # 左边距（排除上下角）
+            (w - mr, mt, w, h - mb),  # 右边距（排除上下角）
         ]
 
         # 预估总采样点数（step=1 时）
@@ -374,24 +380,12 @@ class MainWindow(QWidget):
     @staticmethod
     def _rgb_to_hsl(r: int, g: int, b: int) -> tuple[float, float, float]:
         """RGB → (H: 0-360, S: 0-1, L: 0-1)"""
-        h, l, s = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
-        return (h * 360.0, s, l)
+        h, light, s = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
+        return (h * 360.0, s, light)
 
-    def _apply_analogous_scheme(self) -> None:
-        """根据采样色相生成邻近色方案并应用到所有控件"""
-        h = self._current_hue
-        s = self._current_sat
-        l = self._current_light
+    def _apply_color_scheme(self) -> None:
+        """把采样得到的背景色及其配套文字色应用到各个控件"""
         dark = self._dark_bg
-
-        # 邻近色：色相 -30°（用于边框）
-        h1 = (h - ANALOGOUS_OFFSET) % 360
-
-        # 边框色：邻近色1，饱和度适中
-        border_r, border_g, border_b = colorsys.hls_to_rgb(
-            h1 / 360.0, 0.45 if dark else 0.40, min(s + 0.2, 0.7)
-        )
-        br, bg, bb = int(border_r * 255), int(border_g * 255), int(border_b * 255)
 
         # 背景色：直接使用采样到的 RGB 值，与采样区域颜色完全一致
         bg_r, bg_g, bg_b = self._sampled_bg_color
@@ -404,8 +398,6 @@ class MainWindow(QWidget):
             tc = "#1a1a1a"
             hc = "rgba(0,0,0,140)"
 
-        border = f"rgba({br},{bg},{bb},120)"
-
         # 窗口本身不绘制背景（全透明），由 paintEvent 留空实现
         self.setStyleSheet("MainWindow { background-color: transparent; }")
 
@@ -417,7 +409,7 @@ class MainWindow(QWidget):
             f"QLineEdit::placeholder {{ color: {hc}; }}"
         )
         self.input_edit.setStyleSheet(input_style)
-        
+
         # 翻译结果区域：与输入框样式保持一致
         self.result_label.setStyleSheet(input_style)
         self._adjust_result_width()
@@ -473,9 +465,7 @@ class MainWindow(QWidget):
         self.input_edit.setEnabled(False)
         self.input_edit.setPlaceholderText("Translating...")
 
-        self._worker = _TranslateWorker(
-            self._translator, text, source_lang, target_lang
-        )
+        self._worker = _TranslateWorker(self._translator, text, source_lang, target_lang)
         self._worker.finished.connect(self._on_translate_done)
         self._worker.error.connect(self._on_translate_error)
         self._worker.start()

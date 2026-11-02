@@ -37,7 +37,5 @@ class ConfigManager:
 
     def load_debug_config(self) -> dict:
         return {
-            "show_sample_border": self.settings.value(
-                "debug/show_sample_border", False, type=bool
-            ),
+            "show_sample_border": self.settings.value("debug/show_sample_border", False, type=bool),
         }

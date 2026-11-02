@@ -2,10 +2,9 @@
 
 from abc import ABC, abstractmethod
 
-from alibabacloud_alimt20181012.client import Client as AlimtClient
 from alibabacloud_alimt20181012 import models as alimt_models
+from alibabacloud_alimt20181012.client import Client as AlimtClient
 from alibabacloud_tea_openapi import models as open_api_models
-
 
 # 短语言代码 → 阿里云 ALMT 语言代码
 LANG_MAP = {
