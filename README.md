@@ -22,17 +22,30 @@
 
 ### 环境要求
 
-- Python 3.10+
+- Python 3.12+
 - Windows 10/11 或 Ubuntu 22.04+
+- Linux 下若需要中文输入法，建议安装 fcitx5 的 Qt6 支持（可用 `scripts/install_fcitx5_qt6.sh`）
 
-### 安装运行
+### 安装
+
+```bash
+# 从 PyPI 安装（推荐，装完即可全局使用命令）
+uv tool install translate-gadget
+# 或
+pip install translate-gadget
+
+# 启动
+translate-gadget
+```
+
+源码运行：
 
 ```bash
 # 克隆项目
-git clone <repository-url>
+git clone https://github.com/eleksbai/translate-gadget.git
 cd translate-gadget
 
-# 安装依赖
+# 安装依赖（含 dev 工具链）
 uv sync
 
 # 运行程序
@@ -84,6 +97,7 @@ uv run python -m translate_gadget
 
 ```
 translate-gadget/
+├── .github/workflows/publish.yml  # 打 tag 后自动构建并发布到 PyPI
 ├── src/translate_gadget/
 │   ├── __main__.py          # 程序入口
 │   ├── window.py            # 主窗口（动态取色、翻译界面）
@@ -91,10 +105,13 @@ translate-gadget/
 │   ├── config.py            # 配置管理
 │   ├── tray.py              # 系统托盘
 │   ├── settings_dialog.py   # 设置对话框
-│   └── utils.py             # 工具函数（语言检测）
-├── assets/                  # 资源文件（图标等）
+│   ├── utils.py             # 工具函数（语言检测、包内资源路径）
+│   └── resources/           # 随包分发的资源（图标等）
+├── scripts/                 # 环境辅助与手工验证脚本
 ├── tests/                   # 测试代码
-└── pyproject.toml           # 项目配置
+├── LICENSE
+├── .pre-commit-config.yaml  # 提交前检查（ruff + pytest）
+└── pyproject.toml           # 项目配置（元数据、依赖、ruff/pytest）
 ```
 
 ## 技术栈
@@ -108,12 +125,44 @@ translate-gadget/
 ## 开发
 
 ```bash
-# 运行测试
-uv run pytest
-
-# 代码格式化
-uv run black src/ tests/
+uv sync                        # 安装运行与 dev 依赖（pytest / ruff / pre-commit）
+uv run pytest                  # 运行测试
+uv run ruff check              # 静态检查
+uv run ruff format             # 代码格式化
+uv run pre-commit install      # 安装提交前钩子
+uv build                       # 构建 sdist + wheel
 ```
+
+版本号来自 git tag（由 hatch-vcs 推导），不需要手工修改 `pyproject.toml`。
+
+## 发布
+
+发布由 GitHub Actions（`.github/workflows/publish.yml`）完成：推送 `v*` tag 后自动跑 lint、测试，用 `uv build` 构建，并通过 PyPI 的 Trusted Publishing（OIDC，无需 API Token）上传。
+
+前置条件（只需配置一次）：
+
+1. GitHub 仓库 Settings → Environments 中创建名为 `pypi` 的环境
+2. PyPI → 项目 `translate-gadget` → Publishing → 添加 pending publisher：
+   - Repository：`eleksbai/translate-gadget`
+   - Workflow name：`publish.yml`
+   - Environment name：`pypi`
+
+```bash
+# 1. 先把改动提交并推送到 master（tag 必须指向 master 最新提交）
+git push
+
+# 2. 打 tag：v<major>.<minor>.<YYMMDD>，例如 v0.1.261030
+git tag v0.1.261030
+
+# 3. 推送 tag 触发发布
+git push origin v0.1.261030
+
+# 若发错了：在 master 上修好后重新打 tag 递增补丁号
+git tag v0.1.261030.1
+git push origin v0.1.261030.1
+```
+
+注意：tag 必须指向 master 最新提交且匹配 `v<major>.<minor>.<YYMMDD>[.<n>]`；已上传的版本号不能在 PyPI 上覆盖或复用。
 
 ## 许可证
 

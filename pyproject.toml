@@ -1,25 +1,74 @@
+[build-system]
+requires = ["hatchling>=1.26", "hatch-vcs>=0.4"]
+build-backend = "hatchling.build"
+
 [project]
 name = "translate-gadget"
-version = "0.1.0"
-description = "一个基于 PySide6 的桌面翻译小工具"
+description = "一个基于 PySide6 的桌面翻译小工具：动态背景色、无边框悬浮窗、系统托盘与阿里云机器翻译"
 readme = "README.md"
+license = "MIT"
 authors = [
     { name = "hyman", email = "eleksbai@qq.com" }
 ]
+keywords = ["translate", "translation", "desktop", "gui", "pyside6", "tray", "chinese"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Win32 (MS Windows)",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: Microsoft :: Windows :: Windows 10",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Desktop Environment",
+    "Topic :: Text Processing :: General",
+    "Topic :: Utilities",
+]
 requires-python = ">=3.12"
+dynamic = ["version"]
 dependencies = [
     "PySide6>=6.7",
     "alibabacloud_alimt20181012>=1.0.1,<2.0.0",
     "alibabacloud_tea_openapi>=0.3.1,<1.0.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/eleksbai/translate-gadget"
+Repository = "https://github.com/eleksbai/translate-gadget"
+Issues = "https://github.com/eleksbai/translate-gadget/issues"
+
 [project.scripts]
 translate-gadget = "translate_gadget:main"
 
-[[tool.uv.index]]
-url = "https://pypi.tuna.tsinghua.edu.cn/simple"
-default = true
+[tool.hatch.version]
+source = "vcs"
 
-[build-system]
-requires = ["uv_build>=0.12.11,<0.13.0"]
-build-backend = "uv_build"
+[tool.hatch.version.raw-options]
+fallback_version = "0.1.0"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/translate_gadget"]
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.0",
+    "pytest>=8.0",
+    "ruff>=0.8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "UP",  # pyupgrade
+]
