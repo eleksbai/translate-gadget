@@ -23,9 +23,8 @@ from PySide6.QtWidgets import (
 from translate_gadget.utils import detect_language
 from translate_gadget.worker import TranslateWorker
 
-# 采样边距范围（像素）：窗口四周保留的全透明区域宽度，根据窗口大小动态计算
-SAMPLE_MARGIN_MIN = 6
-SAMPLE_MARGIN_MAX = 20
+# 采样边距（像素）：窗口四周保留的全透明区域宽度，固定 20px 保证有足够采样点
+SAMPLE_MARGIN = 20
 
 logger = logging.getLogger(__name__)
 
@@ -99,8 +98,7 @@ class MainWindow(QWidget):
     def _setup_ui(self) -> None:
         """初始化界面布局"""
         layout = QVBoxLayout(self)
-        margin = self._calc_sample_margin()
-        layout.setContentsMargins(margin, margin, margin, margin)
+        layout.setContentsMargins(SAMPLE_MARGIN, SAMPLE_MARGIN, SAMPLE_MARGIN, SAMPLE_MARGIN)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
 
         # 输入框
@@ -162,25 +160,6 @@ class MainWindow(QWidget):
             return
         geometry = screen.availableGeometry()
         self.move(geometry.x(), geometry.y())
-
-    def _calc_sample_margin(self) -> int:
-        """根据当前窗口大小动态计算采样边距，窗口越小边距越小"""
-        w = self.width()
-        h = self.height()
-        if w <= 0 or h <= 0:
-            return SAMPLE_MARGIN_MAX
-        # 取窗口较短边的 10% 作为边距，限制在 [MIN, MAX] 范围内
-        return max(SAMPLE_MARGIN_MIN, min(SAMPLE_MARGIN_MAX, min(w, h) // 10))
-
-    def resizeEvent(self, event) -> None:
-        """窗口大小变化时，动态调整采样边距"""
-        super().resizeEvent(event)
-        new_margin = self._calc_sample_margin()
-        layout = self.layout()
-        if layout is not None:
-            cur = layout.contentsMargins()
-            if cur.left() != new_margin:
-                layout.setContentsMargins(new_margin, new_margin, new_margin, new_margin)
 
     def _adjust_input_width(self) -> None:
         """根据文本内容自动调整输入框宽度，保证内容完整展示"""
