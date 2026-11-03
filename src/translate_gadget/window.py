@@ -1,11 +1,10 @@
 """主窗口模块 - 透明背景、置顶、穿透、可拖拽、动态取色"""
 
-import asyncio
 import colorsys
 import logging
 import time
 
-from PySide6.QtCore import QEvent, QPoint, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QFontMetrics,
@@ -22,37 +21,13 @@ from PySide6.QtWidgets import (
 )
 
 from translate_gadget.utils import detect_language
+from translate_gadget.worker import TranslateWorker
 
 # 采样边距范围（像素）：窗口四周保留的全透明区域宽度，根据窗口大小动态计算
 SAMPLE_MARGIN_MIN = 6
 SAMPLE_MARGIN_MAX = 20
 
 logger = logging.getLogger(__name__)
-
-
-class _TranslateWorker(QThread):
-    """在独立线程中运行异步翻译，避免阻塞 UI"""
-
-    finished = Signal(str)
-    error = Signal(str)
-
-    def __init__(self, translator, text, source_lang, target_lang, parent=None):
-        super().__init__(parent)
-        self._translator = translator
-        self._text = text
-        self._source_lang = source_lang
-        self._target_lang = target_lang
-
-    def run(self) -> None:
-        try:
-            loop = asyncio.new_event_loop()
-            result = loop.run_until_complete(
-                self._translator.translate(self._text, self._source_lang, self._target_lang)
-            )
-            loop.close()
-            self.finished.emit(result)
-        except Exception as exc:
-            self.error.emit(str(exc))
 
 
 class MainWindow(QWidget):
@@ -63,7 +38,7 @@ class MainWindow(QWidget):
         self._translator = translator
         self._config_manager = config_manager
         self._on_settings = on_settings
-        self._worker: _TranslateWorker | None = None
+        self._worker: TranslateWorker | None = None
         self._dragging = False
         self._drag_pos = QPoint()
         # 动态取色状态
@@ -465,7 +440,7 @@ class MainWindow(QWidget):
         self.input_edit.setEnabled(False)
         self.input_edit.setPlaceholderText("Translating...")
 
-        self._worker = _TranslateWorker(self._translator, text, source_lang, target_lang)
+        self._worker = TranslateWorker(self._translator, text, source_lang, target_lang)
         self._worker.finished.connect(self._on_translate_done)
         self._worker.error.connect(self._on_translate_error)
         self._worker.start()

@@ -16,7 +16,7 @@
   - `双击输入框` - 清空输入框
   - `Ctrl+左键拖拽` - 移动窗口位置
 - **系统托盘**：托盘图标 + 右键菜单（设置、退出）
-- **设置页面**：配置翻译 API 凭证，设置持久化存储
+- **设置页面**：可切换翻译引擎（阿里云机器翻译 / DeepSeek），配置持久化存储
 
 ## 快速开始
 
@@ -54,20 +54,34 @@ uv run python -m translate_gadget
 
 ### 配置翻译 API
 
-> **注意**：目前仅支持阿里云翻译 API。注册阿里云账号后，可获得免费翻译额度。
+> 支持两种翻译引擎，在设置页面顶部的「翻译引擎」下拉框中切换，各自的凭证独立保存。
 
 1. 按 `F4` 或右键托盘图标选择「设置」
-2. 填写阿里云翻译 API 凭证：
-   - **App ID**：阿里云 AccessKey ID
-   - **密钥**：阿里云 AccessKey Secret
-3. 点击「保存」，配置立即生效
+2. 选择「翻译引擎」
+3. 填写该引擎对应的参数（表单会随所选引擎自动变化）
+4. 点击「保存」，配置立即生效，无需重启
 
-**获取阿里云 API 凭证**：
+**阿里云机器翻译**（机器翻译服务，按字符计费，新用户有免费额度）：
 
-1. 访问 [阿里云官网](https://www.aliyun.com/) 注册账号
-2. 开通「机器翻译」服务（[定价说明](https://help.aliyun.com/zh/machine-translation/product-overview/pricing-of-machine-translation)）
-3. 在 [AccessKey 管理页面](https://ram.console.aliyun.com/manage/ak) 创建 AccessKey
-4. 新用户享有免费翻译额度，详见阿里云官方说明
+- AccessKey ID / AccessKey Secret：在 [AccessKey 管理页面](https://ram.console.aliyun.com/manage/ak) 创建
+- 地域：默认 `cn-hangzhou`
+- 开通步骤：访问 [阿里云官网](https://www.aliyun.com/) 注册账号 → 开通「机器翻译」服务（[定价说明](https://help.aliyun.com/zh/machine-translation/product-overview/pricing-of-machine-translation)）
+
+**DeepSeek**（大模型翻译，译文更贴合语境，按 token 计费）：
+
+- API Key：在 [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys) 创建
+- 模型：默认 `deepseek-flash`，可填 `deepseek-v4-pro`
+- 服务地址：默认 `https://api.deepseek.com`，仅在需要走代理/网关时修改
+- 程序会显式关闭思考模式（`thinking: disabled`）以保证翻译响应速度
+
+**凭证存储**：
+
+- API Key / AccessKey Secret 等敏感字段用 AES-256-GCM 加密后再写入配置，落盘值是一串无标记的 base64（无前缀、无版本号、无时间戳），同一凭证每次保存结果都不同
+- 配置中只接受密文：手工写进配置文件的明文会被判定为无法解密并要求重填；主密钥不可用时保存会跳过凭证字段，不写也不覆盖，不会出现明文
+- 主密钥在首次启动时随机生成并保存到 `~/.config/TranslateGadget/secret.key`（Windows 为 `%LOCALAPPDATA%\TranslateGadget\secret.key`），权限 0600，之后直接复用，代码中不硬编码任何密钥
+- 凭证不写入环境变量，也不从环境变量读取，全程只在进程内流转
+- 主密钥文件丢失或被换掉后，已保存的凭证无法解密，重新填一次即可
+- 定位说明：密钥与密文同机存放，只能阻挡批量扫明文/扫环境变量的行为，不是强隔离；需要强保护请自行接入系统密钥环
 
 ## 使用说明
 
@@ -101,8 +115,9 @@ translate-gadget/
 ├── src/translate_gadget/
 │   ├── __main__.py          # 程序入口
 │   ├── window.py            # 主窗口（动态取色、翻译界面）
-│   ├── translator.py        # 翻译 API 接口
-│   ├── config.py            # 配置管理
+│   ├── translator.py        # 翻译引擎（阿里云 / DeepSeek）与引擎注册表
+│   ├── config.py            # 配置管理（引擎分节 + 敏感字段加解密）
+│   ├── secret_store.py      # 本地主密钥与凭证加解密
 │   ├── tray.py              # 系统托盘
 │   ├── settings_dialog.py   # 设置对话框
 │   ├── utils.py             # 工具函数（语言检测、包内资源路径）
@@ -119,7 +134,8 @@ translate-gadget/
 | 组件 | 技术 |
 |------|------|
 | GUI 框架 | PySide6 (Qt 6) |
-| 配置存储 | QSettings |
+| 翻译引擎 | 阿里云机器翻译 SDK、DeepSeek Chat Completions（httpx） |
+| 配置存储 | QSettings + cryptography（Fernet 加密敏感字段） |
 | 依赖管理 | uv |
 
 ## 开发

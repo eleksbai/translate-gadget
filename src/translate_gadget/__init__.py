@@ -32,7 +32,7 @@ def main() -> None:
 
     from translate_gadget.config import ConfigManager
     from translate_gadget.settings_dialog import SettingsDialog
-    from translate_gadget.translator import AliTranslator
+    from translate_gadget.translator import create_translator
     from translate_gadget.tray import TrayIcon
     from translate_gadget.window import MainWindow
 
@@ -46,21 +46,23 @@ def main() -> None:
     app.setWindowIcon(QIcon(ICON_PATH))
 
     config_manager = ConfigManager()
+    # 首次启动生成并保存本地主密钥（已存在则复用），用于加密存储 API 凭证
+    config_manager.ensure_master_key()
 
-    # 根据已保存的配置创建翻译器实例
-    translator = None
-    api_config = config_manager.load_api_config()
-    if api_config["app_id"] and api_config["secret_key"]:
-        translator = AliTranslator(
-            access_key_id=api_config["app_id"],
-            access_key_secret=api_config["secret_key"],
-            region_id=ConfigManager.REGION_ID,
-        )
+    def build_translator():
+        """按当前配置的引擎创建翻译器，凭证缺失时返回 None"""
+        provider = config_manager.load_current_provider()
+        return create_translator(provider, config_manager.load_provider_values(provider))
+
+    translator = build_translator()
 
     window = MainWindow(
         translator=translator,
         config_manager=config_manager,
     )
+    if translator is None:
+        # 未配置时给出可见反馈，避免按下回车毫无响应
+        window.input_edit.setPlaceholderText("未配置翻译服务，按 F4 设置")
 
     # 设置对话框
     def show_settings():
@@ -68,16 +70,9 @@ def main() -> None:
         result = dialog.exec()
         if result != QDialog.DialogCode.Accepted:
             return
-        # 设置保存后重建翻译器
-        nonlocal translator
-        cfg = config_manager.load_api_config()
-        if cfg["app_id"] and cfg["secret_key"]:
-            translator = AliTranslator(
-                access_key_id=cfg["app_id"],
-                access_key_secret=cfg["secret_key"],
-                region_id=ConfigManager.REGION_ID,
-            )
-            window._translator = translator
+        # 设置保存后按新的引擎与凭证重建翻译器：
+        # 凭证不全时得到 None，必须无条件覆盖旧实例，否则会继续沿用上一个引擎
+        window._translator = build_translator()
         # 同步调试配置
         debug_cfg = config_manager.load_debug_config()
         window._show_sample_border = debug_cfg.get("show_sample_border", False)

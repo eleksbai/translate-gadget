@@ -1,10 +1,16 @@
-"""翻译 API 接口与阿里云机器翻译实现"""
+"""翻译 API 接口与具体引擎实现（阿里云机器翻译 / DeepSeek 大模型翻译）"""
 
+import logging
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+from dataclasses import dataclass
 
+import httpx
 from alibabacloud_alimt20181012 import models as alimt_models
 from alibabacloud_alimt20181012.client import Client as AlimtClient
 from alibabacloud_tea_openapi import models as open_api_models
+
+logger = logging.getLogger(__name__)
 
 # 短语言代码 → 阿里云 ALMT 语言代码
 LANG_MAP = {
@@ -17,6 +23,32 @@ LANG_MAP = {
     "es": "es",
     "ru": "ru",
 }
+
+# 短语言代码 → DeepSeek 提示词中使用的语言名
+DEEPSEEK_LANG_NAMES = {
+    "zh": "Chinese",
+    "en": "English",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "fr": "French",
+    "de": "German",
+    "es": "Spanish",
+    "ru": "Russian",
+}
+
+# ── 引擎标识 ─────────────────────────────────────────────
+PROVIDER_ALI = "ali"
+PROVIDER_DEEPSEEK = "deepseek"
+DEFAULT_PROVIDER = PROVIDER_ALI
+
+# ── DeepSeek 常量 ────────────────────────────────────────
+DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+DEEPSEEK_DEFAULT_MODEL = "deepseek-flash"
+DEEPSEEK_TIMEOUT = 20.0
+DEEPSEEK_SYSTEM_PROMPT = (
+    "你是专业译者。把用户输入的 {src} 文本翻译成 {tgt}。"
+    "只输出译文本身，不要解释、不要加引号、不要添加格式标记。"
+)
 
 
 class TranslatorBase(ABC):
@@ -41,16 +73,11 @@ class TranslatorBase(ABC):
 class AliTranslator(TranslatorBase):
     """基于阿里云机器翻译 (ALMT) 的翻译实现"""
 
-    def __init__(
-        self,
-        access_key_id: str,
-        access_key_secret: str,
-        region_id: str = "cn-hangzhou",
-    ) -> None:
+    def __init__(self, app_id: str, secret_key: str, region_id: str = "cn-hangzhou") -> None:
         config = open_api_models.Config()
-        config.access_key_id = access_key_id
-        config.access_key_secret = access_key_secret
-        config.region_id = region_id
+        config.access_key_id = app_id
+        config.access_key_secret = secret_key
+        config.region_id = region_id or "cn-hangzhou"
         self._client = AlimtClient(config)
 
     async def translate(self, text: str, source_lang: str, target_lang: str) -> str:
@@ -65,3 +92,213 @@ class AliTranslator(TranslatorBase):
         )
         response = await self._client.translate_general_async(request)
         return response.body.data.translated
+
+
+# ── DeepSeek 请求/响应处理（纯函数，便于单测） ────────────
+
+
+def build_messages(text: str, source_lang: str, target_lang: str) -> list[dict]:
+    """构造提示消息：源/目标语言用英文名写进 system 提示"""
+    src = DEEPSEEK_LANG_NAMES.get(source_lang, source_lang)
+    tgt = DEEPSEEK_LANG_NAMES.get(target_lang, target_lang)
+    return [
+        {"role": "system", "content": DEEPSEEK_SYSTEM_PROMPT.format(src=src, tgt=tgt)},
+        {"role": "user", "content": text},
+    ]
+
+
+def build_payload(text: str, source_lang: str, target_lang: str, model: str) -> dict:
+    """构造 Chat Completions 请求体
+
+    thinking 必须显式关闭：DeepSeek 默认开启思考模式且 effort 为 high，
+    直译场景会先输出思维链，延迟与费用都不可接受。
+    关闭思考模式后 temperature 才生效，取 0 保证译文稳定。
+    """
+    return {
+        "model": model,
+        "messages": build_messages(text, source_lang, target_lang),
+        "temperature": 0,
+        "thinking": {"type": "disabled"},
+        "stream": False,
+    }
+
+
+def extract_content(data: dict) -> str:
+    """从响应 JSON 中取出译文正文，异常结构统一抛错"""
+    choices = data.get("choices")
+    if isinstance(choices, list) and choices:
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        if content:
+            return str(content)
+    error = data.get("error")
+    message = error.get("message") if isinstance(error, dict) else None
+    raise RuntimeError(message or "DeepSeek 响应格式异常")
+
+
+def clean_translation(text: str) -> str:
+    """兜底清理模型偶尔添加的代码围栏与包裹引号"""
+    result = text.strip()
+    if result.startswith("```"):
+        lines = result.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        result = "\n".join(lines).strip()
+    for left, right in (('"', '"'), ("“", "”"), ("「", "」")):
+        if len(result) >= 2 and result.startswith(left) and result.endswith(right):
+            result = result[1:-1].strip()
+            break
+    return result
+
+
+def _error_detail(response: httpx.Response) -> str:
+    """从失败响应中提取可读的错误说明"""
+    try:
+        data = response.json()
+    except ValueError:
+        return response.text[:200]
+    if isinstance(data, dict):
+        error = data.get("error")
+        if isinstance(error, dict) and error.get("message"):
+            return str(error["message"])
+        if data.get("message"):
+            return str(data["message"])
+    return response.text[:200]
+
+
+class DeepSeekTranslator(TranslatorBase):
+    """基于 DeepSeek Chat Completions 接口（OpenAI 兼容格式）的大模型翻译实现"""
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = DEEPSEEK_DEFAULT_MODEL,
+        base_url: str = DEEPSEEK_BASE_URL,
+        timeout: float = DEEPSEEK_TIMEOUT,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._api_key = api_key
+        self._model = model or DEEPSEEK_DEFAULT_MODEL
+        self._url = (base_url or DEEPSEEK_BASE_URL).rstrip("/") + "/chat/completions"
+        self._timeout = timeout
+        # 仅为单元测试注入 httpx.MockTransport 使用，正常构造不传
+        self._transport = transport
+
+    async def translate(self, text: str, source_lang: str, target_lang: str) -> str:
+        payload = build_payload(text, source_lang, target_lang, self._model)
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+        # client 必须按需创建：翻译在工作线程的新事件循环中运行，跨循环复用会出错
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+            response = await client.post(self._url, headers=headers, json=payload)
+        if response.status_code >= 400:
+            detail = _error_detail(response)
+            raise RuntimeError(f"DeepSeek API 错误 {response.status_code}: {detail}")
+        return clean_translation(extract_content(response.json()))
+
+
+# ── 引擎注册表 ───────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class ProviderField:
+    """单个配置项
+
+    key 三者合一：既是 QSettings 的子键名，也是翻译器构造函数的参数名，
+    新增引擎时务必让工厂函数的形参与之同名，否则 create_translator 会报错。
+
+    secret 仅表示该字段是凭证、需要加密落盘；设置对话框不按它做输入掩码。
+    """
+
+    key: str
+    label: str
+    default: str = ""
+    secret: bool = False
+    placeholder: str = ""
+    required: bool = True
+
+
+@dataclass(frozen=True)
+class ProviderSpec:
+    """翻译引擎自描述：显示名称、配置字段清单与构造入口"""
+
+    name: str
+    label: str
+    fields: tuple[ProviderField, ...]
+    factory: Callable[..., TranslatorBase]
+
+
+# 字典顺序即设置对话框中引擎下拉框的顺序
+PROVIDER_SPECS: dict[str, ProviderSpec] = {
+    PROVIDER_ALI: ProviderSpec(
+        name=PROVIDER_ALI,
+        label="阿里云机器翻译",
+        fields=(
+            ProviderField(key="app_id", label="AccessKey ID"),
+            ProviderField(key="secret_key", label="AccessKey Secret", secret=True),
+            ProviderField(key="region_id", label="地域", default="cn-hangzhou", required=False),
+        ),
+        factory=AliTranslator,
+    ),
+    PROVIDER_DEEPSEEK: ProviderSpec(
+        name=PROVIDER_DEEPSEEK,
+        label="DeepSeek",
+        fields=(
+            ProviderField(
+                key="api_key",
+                label="API Key",
+                secret=True,
+                placeholder="在 platform.deepseek.com/api_keys 申请",
+            ),
+            ProviderField(
+                key="model",
+                label="模型",
+                default=DEEPSEEK_DEFAULT_MODEL,
+                placeholder="deepseek-flash / deepseek-v4-pro",
+            ),
+            ProviderField(
+                key="base_url",
+                label="服务地址",
+                default=DEEPSEEK_BASE_URL,
+                required=False,
+            ),
+        ),
+        factory=DeepSeekTranslator,
+    ),
+}
+
+
+def _resolved_values(provider: str, values: dict[str, str]) -> dict[str, str]:
+    """把配置值整理成 {字段: 值}，空白回落到字段默认值（有默认值的必填项不填也合法）"""
+    spec = PROVIDER_SPECS[provider]
+    return {
+        field.key: (values.get(field.key) or "").strip() or field.default for field in spec.fields
+    }
+
+
+def missing_required_fields(provider: str, values: dict[str, str]) -> list[str]:
+    """返回缺失的必填项标签，供设置界面给出具体提示"""
+    if provider not in PROVIDER_SPECS:
+        return ["翻译引擎"]
+    resolved = _resolved_values(provider, values)
+    spec = PROVIDER_SPECS[provider]
+    return [field.label for field in spec.fields if field.required and not resolved[field.key]]
+
+
+def create_translator(provider: str, values: dict[str, str]) -> TranslatorBase | None:
+    """按引擎名与配置值创建翻译器，未知引擎或必填凭证缺失时返回 None"""
+    spec = PROVIDER_SPECS.get(provider)
+    if spec is None:
+        logger.warning("未知的翻译引擎: %s", provider)
+        return None
+
+    kwargs = _resolved_values(provider, values)
+    missing = [field.key for field in spec.fields if field.required and not kwargs[field.key]]
+    if missing:
+        logger.warning("翻译引擎 %s 缺少必填配置 %s", spec.label, ", ".join(missing))
+        return None
+    return spec.factory(**kwargs)
