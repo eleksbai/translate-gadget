@@ -97,11 +97,13 @@ class ConfigManager:
 
     # ── 调试 ────────────────────────────────────────────
 
-    def save_debug_config(self, show_sample_border: bool) -> None:
+    def save_debug_config(self, show_sample_border: bool, log_api: bool) -> None:
         self.settings.setValue("debug/show_sample_border", show_sample_border)
+        self.settings.setValue("debug/log_api", log_api)
         self.settings.sync()
 
     def load_debug_config(self) -> dict:
         return {
             "show_sample_border": self.settings.value("debug/show_sample_border", False, type=bool),
+            "log_api": self.settings.value("debug/log_api", False, type=bool),
         }

@@ -1,5 +1,6 @@
 """翻译 API 接口与具体引擎实现（阿里云机器翻译 / DeepSeek 大模型翻译）"""
 
+import json
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -11,6 +12,24 @@ from alibabacloud_alimt20181012.client import Client as AlimtClient
 from alibabacloud_tea_openapi import models as open_api_models
 
 logger = logging.getLogger(__name__)
+
+
+def _json_line(data: object) -> str:
+    """把请求/响应压成单行 JSON 写日志
+
+    ensure_ascii=False 保留中文可读；紧凑分隔符 + json 自身的转义保证
+    正文里的换行只会以 \\n 字面量出现，一行一条便于请求与响应对照。
+    """
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _response_line(response: httpx.Response) -> str:
+    """响应能按 JSON 解析就压成单行，否则退回原始文本（截断防溢出）"""
+    try:
+        return _json_line(response.json())
+    except ValueError:
+        return response.text[:500]
+
 
 # 短语言代码 → 阿里云 ALMT 语言代码
 LANG_MAP = {
@@ -90,7 +109,10 @@ class AliTranslator(TranslatorBase):
             target_language=tgt,
             source_text=text,
         )
+        # DEBUG 日志只写业务参数，凭证在客户端 Config 里不会进入日志
+        logger.debug("阿里云请求: %s", _json_line(request.to_map()))
         response = await self._client.translate_general_async(request)
+        logger.debug("阿里云响应: %s", _json_line(response.body.to_map()))
         return response.body.data.translated
 
 
@@ -193,8 +215,11 @@ class DeepSeekTranslator(TranslatorBase):
             "Content-Type": "application/json",
         }
         # client 必须按需创建：翻译在工作线程的新事件循环中运行，跨循环复用会出错
+        logger.debug("DeepSeek 请求: %s %s", self._url, _json_line(payload))
         async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
             response = await client.post(self._url, headers=headers, json=payload)
+        # 只记录请求体与响应正文，Authorization 请求头不写入日志
+        logger.debug("DeepSeek 响应 %s: %s", response.status_code, _response_line(response))
         if response.status_code >= 400:
             detail = _error_detail(response)
             raise RuntimeError(f"DeepSeek API 错误 {response.status_code}: {detail}")

@@ -49,6 +49,14 @@ def main() -> None:
     # 首次启动生成并保存本地主密钥（已存在则复用），用于加密存储 API 凭证
     config_manager.ensure_master_key()
 
+    def apply_log_level(debug_cfg: dict) -> None:
+        """按调试开关把包内 logger 调到 DEBUG，打印 API 请求/响应"""
+        logging.getLogger("translate_gadget").setLevel(
+            logging.DEBUG if debug_cfg.get("log_api", False) else logging.INFO
+        )
+
+    apply_log_level(config_manager.load_debug_config())
+
     def build_translator():
         """按当前配置的引擎创建翻译器，凭证缺失时返回 None"""
         provider = config_manager.load_current_provider()
@@ -77,6 +85,7 @@ def main() -> None:
         debug_cfg = config_manager.load_debug_config()
         window._show_sample_border = debug_cfg.get("show_sample_border", False)
         window.update()
+        apply_log_level(debug_cfg)
 
     window._on_settings = show_settings
 

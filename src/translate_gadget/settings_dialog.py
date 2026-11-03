@@ -66,6 +66,8 @@ class SettingsDialog(QDialog):
         debug_layout = QVBoxLayout()
         self.show_border_cb = QCheckBox("显示采样区域边界")
         debug_layout.addWidget(self.show_border_cb)
+        self.log_api_cb = QCheckBox("打印 API 请求/响应日志（DEBUG）")
+        debug_layout.addWidget(self.log_api_cb)
         debug_group.setLayout(debug_layout)
         layout.addWidget(debug_group)
 
@@ -151,6 +153,7 @@ class SettingsDialog(QDialog):
 
         debug_cfg = self.config_manager.load_debug_config()
         self.show_border_cb.setChecked(debug_cfg.get("show_sample_border", False))
+        self.log_api_cb.setChecked(debug_cfg.get("log_api", False))
 
     def _save_config(self) -> None:
         """保存表单内容到 ConfigManager"""
@@ -166,6 +169,7 @@ class SettingsDialog(QDialog):
         self.config_manager.save_current_provider(self.current_provider())
         self.config_manager.save_debug_config(
             show_sample_border=self.show_border_cb.isChecked(),
+            log_api=self.log_api_cb.isChecked(),
         )
         self.accept()
 

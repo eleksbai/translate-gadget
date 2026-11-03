@@ -26,6 +26,11 @@ from translate_gadget.worker import TranslateWorker
 # 采样边距（像素）：窗口四周保留的全透明区域宽度，固定 20px 保证有足够采样点
 SAMPLE_MARGIN = 20
 
+# 取色耗时日志开关：排查采样性能时手动改为 True。
+# 常态关闭是因为 log_api 调试开关会把整个包的 logger 提到 DEBUG，
+# 这条日志会在每秒刷新时刷屏，盖掉真正的 API 日志。
+SAMPLE_TIMING_LOG = False
+
 logger = logging.getLogger(__name__)
 
 
@@ -227,21 +232,22 @@ class MainWindow(QWidget):
         self._apply_color_scheme()
         t5 = time.perf_counter()
 
-        logger.debug(
-            "取色耗时: 总计 %.1fms | grabWindow %.1fms | 边缘采样 %.1fms | 配色 %.1fms | "
-            "RGB(%d,%d,%d) HSL(%.0f,%.2f,%.2f) dark=%s",
-            (t5 - t0) * 1000,
-            (t2 - t1) * 1000,
-            (t4 - t3) * 1000,
-            (t5 - t4) * 1000,
-            r,
-            g,
-            b,
-            self._current_hue,
-            self._current_sat,
-            self._current_light,
-            self._dark_bg,
-        )
+        if SAMPLE_TIMING_LOG:
+            logger.debug(
+                "取色耗时: 总计 %.1fms | grabWindow %.1fms | 边缘采样 %.1fms | 配色 %.1fms | "
+                "RGB(%d,%d,%d) HSL(%.0f,%.2f,%.2f) dark=%s",
+                (t5 - t0) * 1000,
+                (t2 - t1) * 1000,
+                (t4 - t3) * 1000,
+                (t5 - t4) * 1000,
+                r,
+                g,
+                b,
+                self._current_hue,
+                self._current_sat,
+                self._current_light,
+                self._dark_bg,
+            )
 
     def _sample_border_colors(self, img) -> tuple[int, int, int]:
         """从布局边距区域（全透明）采样背景主色调
