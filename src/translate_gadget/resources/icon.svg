@@ -2,12 +2,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <!-- 背景圆角矩形 -->
   <rect x="4" y="4" width="56" height="56" rx="12" ry="12" fill="#4A90D9"/>
-  
+
   <!-- 抽象翻译符号：双向箭头 -->
-  <path d="M 20 32 L 44 32" stroke="white" stroke-width="3" 
+  <path d="M 20 32 L 44 32" stroke="white" stroke-width="3"
         stroke-linecap="round" fill="none"/>
-  <path d="M 40 26 L 46 32 L 40 38" stroke="white" stroke-width="3" 
+  <path d="M 40 26 L 46 32 L 40 38" stroke="white" stroke-width="3"
         stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-  <path d="M 24 26 L 18 32 L 24 38" stroke="white" stroke-width="3" 
+  <path d="M 24 26 L 18 32 L 24 38" stroke="white" stroke-width="3"
         stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 </svg>
