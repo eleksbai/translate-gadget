@@ -249,12 +249,18 @@ class ProviderField:
 
 @dataclass(frozen=True)
 class ProviderSpec:
-    """翻译引擎自描述：显示名称、配置字段清单与构造入口"""
+    """翻译引擎自描述：显示名称、配置字段清单、构造入口与官方接口文档
+
+    docs_url/docs_label 只给设置对话框渲染可点击链接，翻译层本身不用它们；
+    留空表示该引擎暂无文档链接，对话框会整行不显示。
+    """
 
     name: str
     label: str
     fields: tuple[ProviderField, ...]
     factory: Callable[..., TranslatorBase]
+    docs_url: str = ""
+    docs_label: str = ""
 
 
 # 字典顺序即设置对话框中引擎下拉框的顺序
@@ -268,6 +274,11 @@ PROVIDER_SPECS: dict[str, ProviderSpec] = {
             ProviderField(key="region_id", label="地域", default="cn-hangzhou", required=False),
         ),
         factory=AliTranslator,
+        docs_url=(
+            "https://help.aliyun.com/zh/machine-translation/"
+            "developer-reference/api-alimt-2018-10-12-translategeneral"
+        ),
+        docs_label="TranslateGeneral 接口文档",
     ),
     PROVIDER_DEEPSEEK: ProviderSpec(
         name=PROVIDER_DEEPSEEK,
@@ -293,6 +304,8 @@ PROVIDER_SPECS: dict[str, ProviderSpec] = {
             ),
         ),
         factory=DeepSeekTranslator,
+        docs_url="https://api-docs.deepseek.com/api/create-chat-completion",
+        docs_label="Chat Completions 接口文档",
     ),
 }
 

@@ -113,6 +113,9 @@ class SettingsDialog(QDialog):
             item = self.fields_form.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                # 先 hide 再 deleteLater：延迟删除要到事件循环下一轮才生效，
+                # 不隐掉会让上一个引擎的行残留在原位当幽灵
+                widget.hide()
                 widget.deleteLater()
         self._edits = {}
 
@@ -126,6 +129,16 @@ class SettingsDialog(QDialog):
             edit.setText(initial)
             self.fields_form.addRow(f"{field.label}:", edit)
             self._edits[field.key] = edit
+
+        # 参数行下面挂一行该引擎的官方接口文档链接：只给 QLabel 一个控件时
+        # 它会跨满整行，openExternalLinks 把打开动作交给系统浏览器
+        if spec.docs_url:
+            link = QLabel(f'<a href="{spec.docs_url}">{spec.docs_label} ↗</a>')
+            link.setTextFormat(Qt.TextFormat.RichText)
+            link.setToolTip(spec.docs_url)
+            link.setOpenExternalLinks(True)
+            self.fields_form.addRow(link)
+
         self._form_provider = provider
 
     def _flush_draft(self) -> None:

@@ -30,6 +30,14 @@ def test_spec_field_keys_match_factory_params():
             assert field.key in params, f"{spec.name}.{field.key} 不是构造参数"
 
 
+def test_spec_docs_url_is_absolute_https():
+    """接口文档地址会被直接写进 <a href>，非绝对地址或缺标题都会让链接不可点"""
+    for spec in PROVIDER_SPECS.values():
+        assert spec.docs_url.startswith("https://"), f"{spec.name} 缺少接口文档地址"
+        assert spec.docs_label, f"{spec.name} 缺少接口文档标题"
+        assert '"' not in spec.docs_url, f"{spec.name} 接口文档地址含双引号"
+
+
 def test_build_payload_disables_thinking():
     payload = build_payload("今天天气不错", "zh", "en", DEEPSEEK_DEFAULT_MODEL)
     assert payload["model"] == DEEPSEEK_DEFAULT_MODEL

@@ -58,7 +58,7 @@ uv run python -m translate_gadget
 
 1. 按 `F4` 或右键托盘图标选择「设置」
 2. 选择「翻译引擎」
-3. 填写该引擎对应的参数（表单会随所选引擎自动变化）
+3. 填写该引擎对应的参数（表单会随所选引擎自动变化，参数区底部附该引擎的官方接口文档链接，点击用浏览器打开）
 4. 点击「保存」，配置立即生效，无需重启
 
 **阿里云机器翻译**（机器翻译服务，按字符计费，新用户有免费额度）：
@@ -66,12 +66,14 @@ uv run python -m translate_gadget
 - AccessKey ID / AccessKey Secret：在 [AccessKey 管理页面](https://ram.console.aliyun.com/manage/ak) 创建
 - 地域：默认 `cn-hangzhou`
 - 开通步骤：访问 [阿里云官网](https://www.aliyun.com/) 注册账号 → 开通「机器翻译」服务（[定价说明](https://help.aliyun.com/zh/machine-translation/product-overview/pricing-of-machine-translation)）
+- 接口文档：[TranslateGeneral](https://help.aliyun.com/zh/machine-translation/developer-reference/api-alimt-2018-10-12-translategeneral)（含语言 code 与错误码）
 
 **DeepSeek**（大模型翻译，译文更贴合语境，按 token 计费）：
 
 - API Key：在 [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys) 创建
 - 模型：默认 `deepseek-flash`，可填 `deepseek-v4-pro`
 - 服务地址：默认 `https://api.deepseek.com`，仅在需要走代理/网关时修改
+- 接口文档：[Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion)
 - 程序会显式关闭思考模式（`thinking: disabled`）以保证翻译响应速度
 
 **凭证存储**：
