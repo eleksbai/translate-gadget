@@ -1,5 +1,9 @@
 """设置对话框 - 选择翻译引擎并配置其参数、快捷键与调试项"""
 
+import textwrap
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -22,6 +26,12 @@ from translate_gadget.worker import TranslateWorker
 
 # 连接测试用的固定样本，中英方向与主流程一致，只验证凭证与网络能不能跑通
 TEST_SAMPLE = "你好，世界"
+
+# 状态行可见宽度（像素）：译文或接口报错可能很长，可见部分缩略到一行，
+# 全文交给悬浮提示，避免标签撑宽对话框把保存/取消按钮挤出去
+STATUS_VISIBLE_WIDTH = 240
+# 悬浮提示的折行宽度（字符），不折行的超长单行会被屏幕裁掉
+STATUS_TOOLTIP_WIDTH = 80
 
 
 class SettingsDialog(QDialog):
@@ -204,7 +214,16 @@ class SettingsDialog(QDialog):
         self._set_status(f"连接成功：{detail}" if ok else f"连接失败：{detail}", ok=ok)
 
     def _set_status(self, text: str, ok: bool | None) -> None:
-        self.status_label.setText(text)
+        """可见区单行省略号截断，全文放悬浮提示里展示"""
+        metrics = QFontMetrics(self.status_label.font())
+        self.status_label.setText(
+            metrics.elidedText(
+                " ".join(text.split()), Qt.TextElideMode.ElideRight, STATUS_VISIBLE_WIDTH
+            )
+        )
+        # 逐行折行以保留原文换行（多行译文在提示里依然分行）
+        wrapped = "\n".join(textwrap.fill(line, STATUS_TOOLTIP_WIDTH) for line in text.splitlines())
+        self.status_label.setToolTip(wrapped or text)
         color = {True: "#2e7d32", False: "#c62828"}.get(ok, "#888888")
         self.status_label.setStyleSheet(f"color: {color};")
 
