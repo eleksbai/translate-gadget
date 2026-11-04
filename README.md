@@ -16,7 +16,7 @@
   - `双击输入框` - 清空输入框
   - `Ctrl+左键拖拽` - 移动窗口位置
 - **系统托盘**：托盘图标 + 右键菜单（设置、退出）
-- **设置页面**：可切换翻译引擎（阿里云机器翻译 / DeepSeek），配置持久化存储
+- **设置页面**：可切换翻译引擎（阿里云机器翻译 / DeepSeek / 千问），配置持久化存储
 
 ## 快速开始
 
@@ -54,7 +54,7 @@ uv run python -m translate_gadget
 
 ### 配置翻译 API
 
-> 支持两种翻译引擎，在设置页面顶部的「翻译引擎」下拉框中切换，各自的凭证独立保存。
+> 支持三种翻译引擎，在设置页面顶部的「翻译引擎」下拉框中切换，各自的凭证独立保存。
 
 1. 按 `F4` 或右键托盘图标选择「设置」
 2. 选择「翻译引擎」
@@ -75,6 +75,14 @@ uv run python -m translate_gadget
 - 服务地址：默认 `https://api.deepseek.com`，仅在需要走代理/网关时修改
 - 接口文档：[Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion)
 - 程序会显式关闭思考模式（`thinking: disabled`）以保证翻译响应速度
+
+**千问**（通义千问大模型翻译，支持多模态理解，按 token 计费）：
+
+- API Key：在 [阿里云百炼平台](https://bailian.console.aliyun.com/) 获取
+- 模型：默认 `qwen3.7-flash`，可填 `qwen-max` / `qwen-plus` 等
+- 服务地址：默认 `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1`
+- 接口文档：[千问模型官方文档](https://www.qianwenai.com/models/qwen3.7-flash)
+- 程序会显式关闭思考模式（`enable_thinking: false`）以保证翻译响应速度
 
 **凭证存储**：
 
@@ -117,7 +125,7 @@ translate-gadget/
 ├── src/translate_gadget/
 │   ├── __main__.py          # 程序入口
 │   ├── window.py            # 主窗口（动态取色、翻译界面）
-│   ├── translator.py        # 翻译引擎（阿里云 / DeepSeek）与引擎注册表
+│   ├── translator.py        # 翻译引擎（阿里云 / DeepSeek / 千问）与引擎注册表
 │   ├── config.py            # 配置管理（引擎分节 + 敏感字段加解密）
 │   ├── secret_store.py      # 本地主密钥与凭证加解密
 │   ├── tray.py              # 系统托盘
@@ -136,7 +144,7 @@ translate-gadget/
 | 组件 | 技术 |
 |------|------|
 | GUI 框架 | PySide6 (Qt 6) |
-| 翻译引擎 | 阿里云机器翻译 SDK、DeepSeek Chat Completions（httpx） |
+| 翻译引擎 | 阿里云机器翻译 SDK、DeepSeek / 千问 Chat Completions（httpx，OpenAI 兼容格式） |
 | 配置存储 | QSettings + cryptography（Fernet 加密敏感字段） |
 | 依赖管理 | uv |
 

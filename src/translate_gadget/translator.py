@@ -1,4 +1,4 @@
-"""翻译 API 接口与具体引擎实现（阿里云机器翻译 / DeepSeek 大模型翻译）"""
+"""翻译 API 接口与具体引擎实现（阿里云机器翻译 / DeepSeek 大模型翻译 / 千问大模型翻译）"""
 
 import json
 import logging
@@ -43,8 +43,8 @@ LANG_MAP = {
     "ru": "ru",
 }
 
-# 短语言代码 → DeepSeek 提示词中使用的语言名
-DEEPSEEK_LANG_NAMES = {
+# 短语言代码 → 大模型提示词中使用的语言名（DeepSeek / 千问共用）
+LLM_LANG_NAMES = {
     "zh": "Chinese",
     "en": "English",
     "ja": "Japanese",
@@ -58,6 +58,7 @@ DEEPSEEK_LANG_NAMES = {
 # ── 引擎标识 ─────────────────────────────────────────────
 PROVIDER_ALI = "ali"
 PROVIDER_DEEPSEEK = "deepseek"
+PROVIDER_QWEN = "qwen"
 DEFAULT_PROVIDER = PROVIDER_ALI
 
 # ── DeepSeek 常量 ────────────────────────────────────────
@@ -65,6 +66,15 @@ DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEEPSEEK_DEFAULT_MODEL = "deepseek-flash"
 DEEPSEEK_TIMEOUT = 20.0
 DEEPSEEK_SYSTEM_PROMPT = (
+    "你是专业译者。把用户输入的 {src} 文本翻译成 {tgt}。"
+    "只输出译文本身，不要解释、不要加引号、不要添加格式标记。"
+)
+
+# ── 千问常量 ──────────────────────────────────────────────
+QWEN_BASE_URL = "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1"
+QWEN_DEFAULT_MODEL = "qwen3.7-flash"
+QWEN_TIMEOUT = 20.0
+QWEN_SYSTEM_PROMPT = (
     "你是专业译者。把用户输入的 {src} 文本翻译成 {tgt}。"
     "只输出译文本身，不要解释、不要加引号、不要添加格式标记。"
 )
@@ -119,30 +129,47 @@ class AliTranslator(TranslatorBase):
 # ── DeepSeek 请求/响应处理（纯函数，便于单测） ────────────
 
 
-def build_messages(text: str, source_lang: str, target_lang: str) -> list[dict]:
-    """构造提示消息：源/目标语言用英文名写进 system 提示"""
-    src = DEEPSEEK_LANG_NAMES.get(source_lang, source_lang)
-    tgt = DEEPSEEK_LANG_NAMES.get(target_lang, target_lang)
+def build_messages(
+    text: str, source_lang: str, target_lang: str, system_prompt: str | None = None
+) -> list[dict]:
+    """构造提示消息：源/目标语言用英文名写进 system 提示
+
+    system_prompt 可注入自定义模板，留空回落 DeepSeek 默认模板（千问与 DeepSeek 提示词相同）。
+    """
+    src = LLM_LANG_NAMES.get(source_lang, source_lang)
+    tgt = LLM_LANG_NAMES.get(target_lang, target_lang)
+    prompt = system_prompt or DEEPSEEK_SYSTEM_PROMPT
     return [
-        {"role": "system", "content": DEEPSEEK_SYSTEM_PROMPT.format(src=src, tgt=tgt)},
+        {"role": "system", "content": prompt.format(src=src, tgt=tgt)},
         {"role": "user", "content": text},
     ]
 
 
-def build_payload(text: str, source_lang: str, target_lang: str, model: str) -> dict:
+def build_payload(
+    text: str,
+    source_lang: str,
+    target_lang: str,
+    model: str,
+    system_prompt: str | None = None,
+    extra_body: dict | None = None,
+) -> dict:
     """构造 Chat Completions 请求体
 
     thinking 必须显式关闭：DeepSeek 默认开启思考模式且 effort 为 high，
     直译场景会先输出思维链，延迟与费用都不可接受。
     关闭思考模式后 temperature 才生效，取 0 保证译文稳定。
+    extra_body 用于注入引擎特有参数（如千问的 enable_thinking）。
     """
-    return {
+    payload = {
         "model": model,
-        "messages": build_messages(text, source_lang, target_lang),
+        "messages": build_messages(text, source_lang, target_lang, system_prompt),
         "temperature": 0,
         "thinking": {"type": "disabled"},
         "stream": False,
     }
+    if extra_body:
+        payload.update(extra_body)
+    return payload
 
 
 def extract_content(data: dict) -> str:
@@ -226,6 +253,51 @@ class DeepSeekTranslator(TranslatorBase):
         return clean_translation(extract_content(response.json()))
 
 
+class QwenTranslator(TranslatorBase):
+    """基于千问大模型 Chat Completions 接口（OpenAI 兼容格式）的翻译实现
+
+    千问 API 与 DeepSeek 同为 OpenAI 兼容格式，但思考模式开关参数不同：
+    千问使用 extra_body.enable_thinking 控制，翻译场景必须关闭以避免思维链输出。
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = QWEN_DEFAULT_MODEL,
+        base_url: str = QWEN_BASE_URL,
+        timeout: float = QWEN_TIMEOUT,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._api_key = api_key
+        self._model = model or QWEN_DEFAULT_MODEL
+        self._url = (base_url or QWEN_BASE_URL).rstrip("/") + "/chat/completions"
+        self._timeout = timeout
+        self._transport = transport
+
+    async def translate(self, text: str, source_lang: str, target_lang: str) -> str:
+        # 千问关闭思考模式：enable_thinking=False，否则 temperature 不生效
+        payload = build_payload(
+            text,
+            source_lang,
+            target_lang,
+            self._model,
+            system_prompt=QWEN_SYSTEM_PROMPT,
+            extra_body={"enable_thinking": False},
+        )
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+        logger.debug("千问请求: %s %s", self._url, _json_line(payload))
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+            response = await client.post(self._url, headers=headers, json=payload)
+        logger.debug("千问响应 %s: %s", response.status_code, _response_line(response))
+        if response.status_code >= 400:
+            detail = _error_detail(response)
+            raise RuntimeError(f"千问 API 错误 {response.status_code}: {detail}")
+        return clean_translation(extract_content(response.json()))
+
+
 # ── 引擎注册表 ───────────────────────────────────────────
 
 
@@ -306,6 +378,33 @@ PROVIDER_SPECS: dict[str, ProviderSpec] = {
         factory=DeepSeekTranslator,
         docs_url="https://api-docs.deepseek.com/api/create-chat-completion",
         docs_label="Chat Completions 接口文档",
+    ),
+    PROVIDER_QWEN: ProviderSpec(
+        name=PROVIDER_QWEN,
+        label="千问",
+        fields=(
+            ProviderField(
+                key="api_key",
+                label="API Key",
+                secret=True,
+                placeholder="在阿里云百炼平台获取 API Key",
+            ),
+            ProviderField(
+                key="model",
+                label="模型",
+                default=QWEN_DEFAULT_MODEL,
+                placeholder="qwen3.7-flash / qwen-max / qwen-plus",
+            ),
+            ProviderField(
+                key="base_url",
+                label="服务地址",
+                default=QWEN_BASE_URL,
+                required=False,
+            ),
+        ),
+        factory=QwenTranslator,
+        docs_url="https://www.qianwenai.com/models/qwen3.7-flash",
+        docs_label="千问模型官方文档",
     ),
 }
 

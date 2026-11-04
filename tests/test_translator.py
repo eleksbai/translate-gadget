@@ -1,4 +1,4 @@
-"""翻译引擎注册表与 DeepSeek 实现的单元测试"""
+"""翻译引擎注册表与 DeepSeek / 千问实现的单元测试"""
 
 import asyncio
 import inspect
@@ -11,9 +11,13 @@ from translate_gadget.translator import (
     DEEPSEEK_DEFAULT_MODEL,
     PROVIDER_ALI,
     PROVIDER_DEEPSEEK,
+    PROVIDER_QWEN,
     PROVIDER_SPECS,
+    QWEN_BASE_URL,
+    QWEN_DEFAULT_MODEL,
     AliTranslator,
     DeepSeekTranslator,
+    QwenTranslator,
     build_payload,
     clean_translation,
     create_translator,
@@ -101,6 +105,16 @@ def test_create_translator_deepseek():
     assert translator._url == "https://api.deepseek.com/chat/completions"
 
 
+def test_create_translator_qwen():
+    translator = create_translator(
+        PROVIDER_QWEN,
+        {"api_key": "sk-qwen", "model": "", "base_url": ""},
+    )
+    assert isinstance(translator, QwenTranslator)
+    assert translator._model == QWEN_DEFAULT_MODEL
+    assert translator._url == QWEN_BASE_URL + "/chat/completions"
+
+
 def test_create_translator_missing_required_key():
     values = {"api_key": "", "model": "deepseek-flash", "base_url": ""}
     assert create_translator(PROVIDER_DEEPSEEK, values) is None
@@ -146,4 +160,38 @@ def test_deepseek_translate_raises_on_http_error():
 
     translator = DeepSeekTranslator(api_key="sk-bad", transport=httpx.MockTransport(handler))
     with pytest.raises(RuntimeError, match="401: Invalid Authentication"):
+        asyncio.run(translator.translate("hello", "en", "zh"))
+
+
+def test_qwen_translate_posts_expected_request():
+    """千问请求必须携带 enable_thinking=False 关闭思考模式"""
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["auth"] = request.headers.get("Authorization")
+        captured["payload"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Hello world"}}]})
+
+    translator = QwenTranslator(
+        api_key="sk-test",
+        base_url="https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/",
+        transport=httpx.MockTransport(handler),
+    )
+    result = asyncio.run(translator.translate("你好世界", "zh", "en"))
+
+    assert result == "Hello world"
+    assert "qianwenaiapi.com" in captured["url"]
+    assert captured["auth"] == "Bearer sk-test"
+    # 千问必须显式关闭思考模式，否则 temperature 不生效
+    assert captured["payload"]["enable_thinking"] is False
+    assert captured["payload"]["temperature"] == 0
+
+
+def test_qwen_translate_raises_on_http_error():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"message": "Invalid API Key"}})
+
+    translator = QwenTranslator(api_key="sk-bad", transport=httpx.MockTransport(handler))
+    with pytest.raises(RuntimeError, match="401: Invalid API Key"):
         asyncio.run(translator.translate("hello", "en", "zh"))
