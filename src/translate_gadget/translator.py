@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -29,6 +30,27 @@ def _response_line(response: httpx.Response) -> str:
         return _json_line(response.json())
     except ValueError:
         return response.text[:500]
+
+
+# 代理环境变量：httpx 与阿里云 SDK（darabonba）都会读取
+PROXY_ENV_VARS = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+)
+
+
+def disable_proxy_env() -> None:
+    """清除代理环境变量，让所有翻译请求直连
+
+    阿里云 SDK 的 darabonba 运行时直接读取 HTTP(S)_PROXY 且没有关闭开关，
+    无法像 httpx 那样用 trust_env=False 忽略，只能在进程入口统一移除。
+    """
+    for name in PROXY_ENV_VARS:
+        os.environ.pop(name, None)
 
 
 # 短语言代码 → 阿里云 ALMT 语言代码
@@ -242,7 +264,9 @@ class DeepSeekTranslator(TranslatorBase):
         }
         # client 必须按需创建：翻译在工作线程的新事件循环中运行，跨循环复用会出错
         logger.debug("DeepSeek 请求: %s %s", self._url, _json_line(payload))
-        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+        async with httpx.AsyncClient(
+            timeout=self._timeout, transport=self._transport, trust_env=False
+        ) as client:
             response = await client.post(self._url, headers=headers, json=payload)
         # 只记录请求体与响应正文，Authorization 请求头不写入日志
         logger.debug("DeepSeek 响应 %s: %s", response.status_code, _response_line(response))
@@ -288,7 +312,9 @@ class QwenTranslator(TranslatorBase):
             "Content-Type": "application/json",
         }
         logger.debug("千问请求: %s %s", self._url, _json_line(payload))
-        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+        async with httpx.AsyncClient(
+            timeout=self._timeout, transport=self._transport, trust_env=False
+        ) as client:
             response = await client.post(self._url, headers=headers, json=payload)
         logger.debug("千问响应 %s: %s", response.status_code, _response_line(response))
         if response.status_code >= 400:

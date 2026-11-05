@@ -17,6 +17,11 @@ def main() -> None:
     import signal
     import sys
 
+    from translate_gadget.translator import disable_proxy_env
+
+    # 桌面工具始终直连：清掉环境里的代理设置，避免翻译请求被系统代理接管
+    disable_proxy_env()
+
     # 恢复 Python 默认的 SIGINT 处理，确保 Ctrl+C 能够正确终止程序
     # Qt 事件循环会拦截系统信号，需要显式设置
     signal.signal(signal.SIGINT, signal.SIG_DFL)

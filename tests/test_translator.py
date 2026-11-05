@@ -3,6 +3,7 @@
 import asyncio
 import inspect
 import json
+import os
 
 import httpx
 import pytest
@@ -13,6 +14,7 @@ from translate_gadget.translator import (
     PROVIDER_DEEPSEEK,
     PROVIDER_QWEN,
     PROVIDER_SPECS,
+    PROXY_ENV_VARS,
     QWEN_BASE_URL,
     QWEN_DEFAULT_MODEL,
     AliTranslator,
@@ -21,6 +23,7 @@ from translate_gadget.translator import (
     build_payload,
     clean_translation,
     create_translator,
+    disable_proxy_env,
     extract_content,
     missing_required_fields,
 )
@@ -130,6 +133,16 @@ def test_missing_required_fields_reports_labels():
     # 有默认值的字段不填也不算缺失（region_id / base_url 均非必填）
     assert missing_required_fields(PROVIDER_ALI, {"app_id": "id", "secret_key": "sk"}) == []
     assert missing_required_fields("google", {}) == ["翻译引擎"]
+
+
+def test_disable_proxy_env_removes_all_variants(monkeypatch):
+    """httpx 与阿里云 SDK 都读代理环境变量，清空时大小写两种写法都不能漏"""
+    for name in PROXY_ENV_VARS:
+        monkeypatch.setenv(name, "http://127.0.0.1:7890")
+
+    disable_proxy_env()
+
+    assert [name for name in PROXY_ENV_VARS if name in os.environ] == []
 
 
 def test_deepseek_translate_posts_expected_request():
