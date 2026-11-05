@@ -61,23 +61,22 @@ PROVIDER_DEEPSEEK = "deepseek"
 PROVIDER_QWEN = "qwen"
 DEFAULT_PROVIDER = PROVIDER_ALI
 
+SYSTEM_PROMPT = (
+    "你是专业译者。把用户输入的 {src} 文本翻译成 {tgt}。"
+    "只输出译文本身，不要解释、不要加引号、不要添加格式标记。"
+)
+
 # ── DeepSeek 常量 ────────────────────────────────────────
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEEPSEEK_DEFAULT_MODEL = "deepseek-flash"
 DEEPSEEK_TIMEOUT = 20.0
-DEEPSEEK_SYSTEM_PROMPT = (
-    "你是专业译者。把用户输入的 {src} 文本翻译成 {tgt}。"
-    "只输出译文本身，不要解释、不要加引号、不要添加格式标记。"
-)
+DEEPSEEK_SYSTEM_PROMPT = SYSTEM_PROMPT
 
 # ── 千问常量 ──────────────────────────────────────────────
 QWEN_BASE_URL = "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1"
 QWEN_DEFAULT_MODEL = "qwen3.7-flash"
 QWEN_TIMEOUT = 20.0
-QWEN_SYSTEM_PROMPT = (
-    "你是专业译者。把用户输入的 {src} 文本翻译成 {tgt}。"
-    "只输出译文本身，不要解释、不要加引号、不要添加格式标记。"
-)
+QWEN_SYSTEM_PROMPT = SYSTEM_PROMPT
 
 
 class TranslatorBase(ABC):
