@@ -100,6 +100,11 @@ class MainWindow(QWidget):
             self._sample_and_update()
             self._color_timer.start(1000)
 
+    def hideEvent(self, event) -> None:
+        """窗口隐藏时暂停颜色采样，避免在不可见状态下持续抓屏"""
+        self._color_timer.stop()
+        super().hideEvent(event)
+
     def _setup_ui(self) -> None:
         """初始化界面布局"""
         layout = QVBoxLayout(self)

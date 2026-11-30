@@ -95,7 +95,19 @@ def main() -> None:
     window._on_settings = show_settings
 
     # 系统托盘
-    tray = TrayIcon(on_settings=show_settings, on_quit=app.quit)
+    def toggle_window_visible(visible: bool) -> None:
+        """按托盘菜单的勾选状态显示或隐藏主窗口"""
+        if visible:
+            window.show_and_focus()
+        else:
+            window.hide()
+
+    tray = TrayIcon(
+        on_settings=show_settings,
+        on_quit=app.quit,
+        on_toggle_visible=toggle_window_visible,
+        is_visible=window.isVisible,
+    )
     tray.show()
 
     window.show()
