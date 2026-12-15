@@ -36,6 +36,7 @@ def main() -> None:
     from PySide6.QtWidgets import QApplication, QDialog
 
     from translate_gadget.config import ConfigManager
+    from translate_gadget.content_window import ContentWindow
     from translate_gadget.settings_dialog import SettingsDialog
     from translate_gadget.translator import create_translator
     from translate_gadget.tray import TrayIcon
@@ -73,9 +74,8 @@ def main() -> None:
         translator=translator,
         config_manager=config_manager,
     )
-    if translator is None:
-        # 未配置时给出可见反馈，避免按下回车毫无响应
-        window.input_edit.setPlaceholderText("未配置翻译服务，按 F4 设置")
+    # 内容翻译弹窗按托盘菜单点击逐个创建，这里持引用防止被回收
+    content_windows: list[ContentWindow] = []
 
     # 设置对话框
     def show_settings():
@@ -85,16 +85,29 @@ def main() -> None:
             return
         # 设置保存后按新的引擎与凭证重建翻译器：
         # 凭证不全时得到 None，必须无条件覆盖旧实例，否则会继续沿用上一个引擎
-        window._translator = build_translator()
-        # 同步调试配置
+        new_translator = build_translator()
         debug_cfg = config_manager.load_debug_config()
-        window._show_sample_border = debug_cfg.get("show_sample_border", False)
-        window.update()
+        window.set_translator(new_translator)
+        window.sync_debug_config(debug_cfg.get("show_sample_border", False))
+        for content in content_windows:
+            content.set_translator(new_translator)
         apply_log_level(debug_cfg)
 
     window._on_settings = show_settings
 
     # 系统托盘
+    def forget_content_window(closed: ContentWindow) -> None:
+        """弹窗关闭后摘掉引用；重复的 finished 信号不会摘第二次"""
+        if closed in content_windows:
+            content_windows.remove(closed)
+
+    def open_content_window() -> None:
+        """每次点击「内容翻译」新建一个独立弹窗"""
+        content = ContentWindow(translator=build_translator())
+        content.finished.connect(lambda _=0, closed=content: forget_content_window(closed))
+        content_windows.append(content)
+        content.show_and_focus()
+
     def toggle_window_visible(visible: bool) -> None:
         """按托盘菜单的勾选状态显示或隐藏主窗口"""
         if visible:
@@ -107,6 +120,7 @@ def main() -> None:
         on_quit=app.quit,
         on_toggle_visible=toggle_window_visible,
         is_visible=window.isVisible,
+        on_content=open_content_window,
     )
     tray.show()
 

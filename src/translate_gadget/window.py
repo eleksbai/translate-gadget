@@ -1,40 +1,27 @@
 """主窗口模块 - 透明背景、置顶、穿透、可拖拽、动态取色"""
 
-import colorsys
 import logging
-import time
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
-from PySide6.QtGui import (
-    QColor,
-    QFontMetrics,
-    QGuiApplication,
-    QKeySequence,
-    QPainter,
-    QPen,
-    QShortcut,
-)
+from PySide6.QtGui import QFontMetrics, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QLineEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from translate_gadget.sampler import SAMPLE_MARGIN, BackgroundSampler
 from translate_gadget.utils import detect_language
 from translate_gadget.worker import TranslateWorker
 
-# 采样边距（像素）：窗口四周保留的全透明区域宽度，固定 20px 保证有足够采样点
-SAMPLE_MARGIN = 20
-
-# 取色耗时日志开关：排查采样性能时手动改为 True。
-# 常态关闭是因为 log_api 调试开关会把整个包的 logger 提到 DEBUG，
-# 这条日志会在每秒刷新时刷屏，盖掉真正的 API 日志。
-SAMPLE_TIMING_LOG = False
-
 logger = logging.getLogger(__name__)
 
+# 输入框占位文案：未配置时明确提示去设置页，避免按下回车毫无响应
+PLACEHOLDER = "Enter text to translate..."
+PLACEHOLDER_UNCONFIGURED = "未配置翻译服务，按 F4 设置"
 
-class MainWindow(QWidget):
+
+class MainWindow(QWidget, BackgroundSampler):
     """翻译主窗口"""
 
     def __init__(self, translator=None, config_manager=None, on_settings=None, parent=None) -> None:
@@ -45,25 +32,18 @@ class MainWindow(QWidget):
         self._worker: TranslateWorker | None = None
         self._dragging = False
         self._drag_pos = QPoint()
-        # 动态取色状态
-        self._dark_bg = True
-        self._current_hue = 210.0  # 默认蓝色调
-        self._current_sat = 0.3
-        self._current_light = 0.5
-        self._sampled_bg_color = (240, 240, 240)  # 默认浅灰色
+
         # 调试配置
-        self._show_sample_border = False
+        show_sample_border = False
         if config_manager:
-            debug_cfg = config_manager.load_debug_config()
-            self._show_sample_border = debug_cfg.get("show_sample_border", False)
+            show_sample_border = config_manager.load_debug_config().get("show_sample_border", False)
+        self.init_sampling(show_sample_border)
+
         self._setup_window_flags()
         self._setup_ui()
         self._setup_shortcuts()
         # 在输入框上安装事件过滤器，用于 Ctrl+左键拖拽窗口
         self.input_edit.installEventFilter(self)
-        # 每秒采样定时器
-        self._color_timer = QTimer(self)
-        self._color_timer.timeout.connect(self._sample_and_update)
 
     def _setup_window_flags(self) -> None:
         """配置窗口属性：无边框、置顶、透明"""
@@ -75,34 +55,21 @@ class MainWindow(QWidget):
     def paintEvent(self, event) -> None:
         """窗口本身不绘制背景；调试模式下绘制采样区边界指示线"""
         super().paintEvent(event)
-        if not self._show_sample_border:
-            return
-        cr = self.layout().contentsRect()
-        if cr.width() <= 0 or cr.height() <= 0:
+        if not self.show_sample_border:
             return
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        # 外边缘：实线（窗口外框 = 采样区外边界）
-        outer_pen = QPen(QColor(100, 100, 100, 120), 1, Qt.PenStyle.SolidLine)
-        painter.setPen(outer_pen)
-        painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
-        # 内边缘：虚线（控件起始位置 = 采样区内边界）
-        inner_pen = QPen(QColor(100, 100, 100, 100), 1, Qt.PenStyle.DashLine)
-        painter.setPen(inner_pen)
-        painter.drawRect(cr.adjusted(0, 0, -1, -1))
+        self.paint_sample_border(painter)
         painter.end()
 
     def showEvent(self, event) -> None:
         """窗口首次显示时启动颜色采样"""
         super().showEvent(event)
         self._adjust_input_width()
-        if not self._color_timer.isActive():
-            self._sample_and_update()
-            self._color_timer.start(1000)
+        self.start_sampling()
 
     def hideEvent(self, event) -> None:
         """窗口隐藏时暂停颜色采样，避免在不可见状态下持续抓屏"""
-        self._color_timer.stop()
+        self.stop_sampling()
         super().hideEvent(event)
 
     def _setup_ui(self) -> None:
@@ -113,7 +80,7 @@ class MainWindow(QWidget):
 
         # 输入框
         self.input_edit = QLineEdit()
-        self.input_edit.setPlaceholderText("Enter text to translate...")
+        self.input_edit.setPlaceholderText(self._placeholder())
         self.input_edit.returnPressed.connect(self._do_translate)
         self.input_edit.textChanged.connect(self._adjust_input_width)
         # 显式启用输入法支持， ubuntu 使用 ibus输入法
@@ -161,6 +128,14 @@ class MainWindow(QWidget):
         if self._on_settings is not None:
             self._on_settings()
 
+    def set_translator(self, translator) -> None:
+        """换用设置页保存后重建的翻译器，凭证不全时为 None"""
+        self._translator = translator
+        self.input_edit.setPlaceholderText(self._placeholder())
+
+    def _placeholder(self) -> str:
+        return PLACEHOLDER if self._translator is not None else PLACEHOLDER_UNCONFIGURED
+
     def _move_to_upper_left(self) -> None:
         """将窗口移动到屏幕左上角"""
         from PySide6.QtWidgets import QApplication
@@ -203,168 +178,27 @@ class MainWindow(QWidget):
 
     # ── 动态取色 ─────────────────────────────────────────
 
-    def _sample_and_update(self) -> None:
-        """从窗口四周的全透明边距区域采样背景色，更新配色方案"""
-        if self._dragging:
-            return
-        t0 = time.perf_counter()
-        screen = QGuiApplication.primaryScreen()
-        if screen is None:
-            return
-        geo = self.frameGeometry()
-        if geo.width() == 0 or geo.height() == 0:
-            return
-
-        t1 = time.perf_counter()
-        # 直接抓取窗口区域，避免抓取整个屏幕再裁剪
-        pixmap = screen.grabWindow(0, geo.x(), geo.y(), geo.width(), geo.height())
-        t2 = time.perf_counter()
-
-        if pixmap.isNull():
-            logger.warning("grabWindow 返回空 pixmap")
-            return
-
-        img = pixmap.toImage()
-        t3 = time.perf_counter()
-
-        r, g, b = self._sample_border_colors(img)
-        t4 = time.perf_counter()
-
-        # 直接使用采样到的 RGB 值，避免 HSL 转换带来的颜色偏差
-        self._sampled_bg_color = (r, g, b)
-        self._current_hue, self._current_sat, self._current_light = self._rgb_to_hsl(r, g, b)
-        self._dark_bg = self._current_light < 0.5
-        self._apply_color_scheme()
-        t5 = time.perf_counter()
-
-        if SAMPLE_TIMING_LOG:
-            logger.debug(
-                "取色耗时: 总计 %.1fms | grabWindow %.1fms | 边缘采样 %.1fms | 配色 %.1fms | "
-                "RGB(%d,%d,%d) HSL(%.0f,%.2f,%.2f) dark=%s",
-                (t5 - t0) * 1000,
-                (t2 - t1) * 1000,
-                (t4 - t3) * 1000,
-                (t5 - t4) * 1000,
-                r,
-                g,
-                b,
-                self._current_hue,
-                self._current_sat,
-                self._current_light,
-                self._dark_bg,
-            )
-
-    def _sample_border_colors(self, img) -> tuple[int, int, int]:
-        """从布局边距区域（全透明）采样背景主色调
-
-        利用 layout.contentsRect() 确定控件起始位置，
-        仅从边距范围内采样，避开子控件的半透明区域。
-        自动调整采样步长，控制总采样点数不超过 1 万。
-        按频率取前 70% 的数据进行平均，过滤异常颜色。
-        """
-        w, h = img.width(), img.height()
-        if w == 0 or h == 0:
-            return (128, 128, 128)
-
-        cr = self.layout().contentsRect()
-        # 边距宽度（图片坐标）
-        ml = cr.left()
-        mr = w - cr.right()
-        mt = cr.top()
-        mb = h - cr.bottom()
-
-        # 四个不重叠的边距矩形: (x1, y1, x2, y2)
-        rects = [
-            (0, 0, w, mt),  # 上边距
-            (0, h - mb, w, h),  # 下边距
-            (0, mt, ml, h - mb),  # 左边距（排除上下角）
-            (w - mr, mt, w, h - mb),  # 右边距（排除上下角）
-        ]
-
-        # 预估总采样点数（step=1 时）
-        total_pixels = sum((rx2 - rx1) * (ry2 - ry1) for rx1, ry1, rx2, ry2 in rects)
-
-        # 自动调整 step，控制采样点数不超过 1 万
-        MAX_SAMPLES = 10000
-        step = 1
-        if total_pixels > MAX_SAMPLES:
-            step = max(1, int((total_pixels / MAX_SAMPLES) ** 0.5))
-
-        # 采样所有像素，统计颜色频率
-        color_freq: dict[tuple[int, int, int], int] = {}
-        total_count = 0
-        for rx1, ry1, rx2, ry2 in rects:
-            for y in range(ry1, ry2, step):
-                for x in range(rx1, rx2, step):
-                    if 0 <= x < w and 0 <= y < h:
-                        c = QColor(img.pixel(x, y))
-                        rgb = (c.red(), c.green(), c.blue())
-                        color_freq[rgb] = color_freq.get(rgb, 0) + 1
-                        total_count += 1
-
-        if total_count == 0:
-            return (128, 128, 128)
-
-        # 按频率降序排序
-        sorted_colors = sorted(color_freq.items(), key=lambda x: x[1], reverse=True)
-
-        # 取前 70% 的数据（按频率累加）
-        target_count = int(total_count * 0.7)
-        r_sum = g_sum = b_sum = count = 0
-        for rgb, freq in sorted_colors:
-            if count >= target_count:
-                break
-            r_sum += rgb[0] * freq
-            g_sum += rgb[1] * freq
-            b_sum += rgb[2] * freq
-            count += freq
-
-        if count == 0:
-            return (128, 128, 128)
-        return (r_sum // count, g_sum // count, b_sum // count)
-
-    @staticmethod
-    def _extract_dominant_color(img) -> tuple[int, int, int]:
-        """从 QImage 中提取平均主色调"""
-        w, h = img.width(), img.height()
-        if w == 0 or h == 0:
-            return (128, 128, 128)
-        step = max(1, (w * h) // 400)  # 采样约 400 个像素
-        r_sum = g_sum = b_sum = count = 0
-        for y in range(0, h, step):
-            for x in range(0, w, step):
-                c = QColor(img.pixel(x, y))
-                r_sum += c.red()
-                g_sum += c.green()
-                b_sum += c.blue()
-                count += 1
-        if count == 0:
-            return (128, 128, 128)
-        return (r_sum // count, g_sum // count, b_sum // count)
-
-    @staticmethod
-    def _rgb_to_hsl(r: int, g: int, b: int) -> tuple[float, float, float]:
-        """RGB → (H: 0-360, S: 0-1, L: 0-1)"""
-        h, light, s = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
-        return (h * 360.0, s, light)
-
     def _apply_color_scheme(self) -> None:
         """把采样得到的背景色及其配套文字色应用到各个控件"""
-        dark = self._dark_bg
-
-        # 背景色：直接使用采样到的 RGB 值，与采样区域颜色完全一致
-        bg_r, bg_g, bg_b = self._sampled_bg_color
-
-        # 文字色
-        if dark:
-            tc = "white"
-            hc = "rgba(255,255,255,180)"
-        else:
-            tc = "#1a1a1a"
-            hc = "rgba(0,0,0,140)"
+        tc, hc = self.text_color, self.hint_color
 
         # 窗口本身不绘制背景（全透明），由 paintEvent 留空实现
         self.setStyleSheet("MainWindow { background-color: transparent; }")
+
+        # 输入框：不透明背景（与采样区域颜色一致），无边框
+        bg_r, bg_g, bg_b = self.bg_color
+        panel_bg = f"rgb({bg_r},{bg_g},{bg_b})"
+        input_style = (
+            f"QLineEdit {{ background-color: {panel_bg}; border: none;"
+            f" border-radius: 4px; padding: 4px; color: {tc}; }}"
+            f"QLineEdit::placeholder {{ color: {hc}; }}"
+        )
+        self.input_edit.setStyleSheet(input_style)
+
+        # 翻译结果区域：与输入框样式保持一致
+        self.result_label.setStyleSheet(input_style)
+        self._adjust_result_width()
+        self.update()
 
         # 输入框：不透明背景（与采样区域颜色一致），无边框
         panel_bg = f"rgb({bg_r},{bg_g},{bg_b})"
@@ -438,7 +272,7 @@ class MainWindow(QWidget):
     def _on_translate_done(self, result: str) -> None:
         """翻译成功回调"""
         self.input_edit.setEnabled(True)
-        self.input_edit.setPlaceholderText("Enter text to translate...")
+        self.input_edit.setPlaceholderText(self._placeholder())
         self.result_label.setText(result)
         self.result_label.setVisible(True)
         self._adjust_result_width()
@@ -446,7 +280,7 @@ class MainWindow(QWidget):
     def _on_translate_error(self, error_msg: str) -> None:
         """翻译失败回调"""
         self.input_edit.setEnabled(True)
-        self.input_edit.setPlaceholderText("Enter text to translate...")
+        self.input_edit.setPlaceholderText(self._placeholder())
         self.result_label.setText(f"Translation failed: {error_msg}")
         self.result_label.setVisible(True)
         self._adjust_result_width()
