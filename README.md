@@ -17,7 +17,8 @@
   - `双击输入框` - 清空输入框
   - `Ctrl+左键拖拽` - 移动窗口位置
   - 内容翻译弹窗：`Ctrl+Enter` 触发翻译、`Esc` 关闭弹窗
-- **系统托盘**：托盘图标 + 右键菜单（显示主窗口、内容翻译、设置、退出）
+- **系统托盘**：托盘图标 + 右键菜单（显示主窗口、内容翻译、设置、开机启动、退出）
+- **开机启动**：勾选后进入桌面即自动运行；Windows 写当前用户的注册表 Run 项，Linux 写 XDG autostart 桌面项，均不需要管理员权限
 - **设置页面**：可切换翻译引擎（阿里云机器翻译 / DeepSeek / 千问），配置持久化存储
 
 ## 快速开始
@@ -52,6 +53,8 @@ uv sync
 
 # 运行程序
 uv run python -m translate_gadget
+# 或（仓库根目录的入口脚本，等价于上一行）
+uv run python main.py
 ```
 
 ### 配置翻译 API
@@ -121,6 +124,16 @@ uv run python -m translate_gadget
 4. 用标题栏的关闭（或按 `Esc`）关掉弹窗；每点一次菜单都会新建一个弹窗，可同时开多个
 5. 语言方向与主窗口一致，按内容自动判定中↔英
 
+### 开机启动
+
+右键托盘图标，勾选「开机启动」，之后每次进入桌面会自动拉起程序；再点一次即取消。
+
+- **Windows**：在当前用户的 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下写/删一个启动值
+- **Linux**：在 `$XDG_CONFIG_HOME/autostart/translate-gadget.desktop` 写/删自动启动项
+- 勾选状态直接读系统里的启动项，不另存配置；在「启动应用程序」等系统设置里改动，菜单回显会跟上
+- 启动命令指向当前这份已安装的程序；换虚拟环境或搬家后旧启动项会失效，取消勾选再重新勾选即可
+- macOS 未做支持，菜单里不会出现该选项
+
 ### 动态背景色
 
 窗口会自动采样周围 20 像素边距区域的背景色：
@@ -134,6 +147,7 @@ uv run python -m translate_gadget
 ```
 translate-gadget/
 ├── .github/workflows/publish.yml  # 打 tag 后自动构建并发布到 PyPI
+├── main.py                # 仓库根目录启动脚本，等价于 python -m translate_gadget
 ├── src/translate_gadget/
 │   ├── __main__.py          # 程序入口
 │   ├── window.py            # 主窗口（动态取色、翻译界面）
@@ -143,6 +157,7 @@ translate-gadget/
 │   ├── config.py            # 配置管理（引擎分节 + 敏感字段加解密）
 │   ├── secret_store.py      # 本地主密钥与凭证加解密
 │   ├── tray.py              # 系统托盘
+│   ├── autostart.py         # 开机自启动（Windows 注册表 / Linux XDG autostart）
 │   ├── settings_dialog.py   # 设置对话框
 │   ├── utils.py             # 工具函数（语言检测、包内资源路径）
 │   └── resources/           # 随包分发的资源（图标等）

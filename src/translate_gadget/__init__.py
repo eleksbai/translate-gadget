@@ -35,6 +35,7 @@ def main() -> None:
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication, QDialog
 
+    from translate_gadget import autostart
     from translate_gadget.config import ConfigManager
     from translate_gadget.content_window import ContentWindow
     from translate_gadget.settings_dialog import SettingsDialog
@@ -121,6 +122,9 @@ def main() -> None:
         on_toggle_visible=toggle_window_visible,
         is_visible=window.isVisible,
         on_content=open_content_window,
+        # 平台不支持登记启动项时不传回调，菜单里也就不出现该选项
+        on_toggle_autostart=autostart.set_enabled if autostart.is_supported() else None,
+        is_autostart=autostart.is_enabled if autostart.is_supported() else None,
     )
     tray.show()
 
