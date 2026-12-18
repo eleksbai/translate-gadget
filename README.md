@@ -131,7 +131,7 @@ uv run python main.py
 - **Windows**：在当前用户的 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下写/删一个启动值
 - **Linux**：在 `$XDG_CONFIG_HOME/autostart/translate-gadget.desktop` 写/删自动启动项
 - 勾选状态直接读系统里的启动项，不另存配置；在「启动应用程序」等系统设置里改动，菜单回显会跟上
-- 启动命令指向当前这份已安装的程序；换虚拟环境或搬家后旧启动项会失效，取消勾选再重新勾选即可
+- 启动命令只登记当前这套安装目录里的启动器，PATH 上别处的同名命令不会被采信；换虚拟环境或搬家后旧启动项会失效，取消勾选再重新勾选即可
 - macOS 未做支持，菜单里不会出现该选项
 
 ### 动态背景色

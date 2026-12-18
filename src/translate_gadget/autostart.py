@@ -13,6 +13,8 @@
 import logging
 import os
 import shutil
+import site
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -40,10 +42,63 @@ def launcher_command() -> list[str]:
         pythonw = Path(sys.executable).with_name("pythonw.exe")
         if pythonw.exists():
             return [str(pythonw), "-m", "translate_gadget"]
-    script = shutil.which(APP_ID)
+    script = _installed_script()
     if script:
         return [script]
     return [sys.executable, "-m", "translate_gadget"]
+
+
+def _trusted_roots() -> list[str]:
+    """安装可能落地的目录：解释器所在目录、各安装前缀、用户级安装位置"""
+    roots = {
+        str(Path(sys.executable).parent),
+        sys.prefix,
+        getattr(sys, "base_prefix", sys.prefix),
+        site.getuserbase(),
+    }
+    return [os.path.realpath(root) for root in roots]
+
+
+def _installed_script() -> str | None:
+    """PATH 上解析到的命令，仅当它确实属于当前这套安装时才采信
+
+    这条命令会被登记成每次登录自动执行的内容，而 shutil.which 只保证「存在且可执行」：
+    PATH 里排在前面的、别人能写的目录，或旧安装留下的垫片，都能把它指向别处，
+    于是启动项长期执行一份不属于本安装、也不受我们控制的代码。
+    """
+    script = shutil.which(APP_ID)
+    if script is None:
+        return None
+    real = os.path.realpath(script)
+    parent = os.path.dirname(real)
+    if not any(_is_within(parent, root) for root in _trusted_roots()):
+        logger.info("忽略安装目录之外的启动器: %s", script)
+        return None
+    if _replaceable_by_others(real) or _replaceable_by_others(parent):
+        logger.info("忽略他人可改写的启动器: %s", script)
+        return None
+    return script
+
+
+def _is_within(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _replaceable_by_others(path: str) -> bool:
+    """文件或目录能被别人改写，启动项就随时可能被换掉
+
+    属组可写通常只是自己的私有组（Ubuntu 下组与用户同名），不构成威胁；
+    Windows 的访问控制不体现在 st_mode 上，此处放过，靠目录归属判定兜住。
+    """
+    if sys.platform == "win32":
+        return False
+    try:
+        info = os.stat(path)
+    except OSError:
+        return True
+    if info.st_mode & stat.S_IWOTH:
+        return True
+    return bool(info.st_mode & stat.S_IWGRP) and info.st_gid != os.getgid()
 
 
 def desktop_entry_path() -> Path:

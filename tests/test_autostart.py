@@ -4,6 +4,7 @@
 放在同一个用例里跑会因为开发者所在平台不同而飘移。
 """
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -11,15 +12,76 @@ from pathlib import Path
 from translate_gadget import autostart
 
 
+def _install_fake_script(monkeypatch, tmp_path: Path, mode: int = 0o755) -> Path:
+    """在受信任的用户级安装目录里放一个已安装命令，并让 which 找得到它"""
+    script = tmp_path / "bin" / autostart.APP_ID
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text("#!/bin/sh\n", encoding="utf-8")
+    script.chmod(mode)
+    monkeypatch.setattr(autostart.site, "getuserbase", lambda: str(tmp_path))
+    monkeypatch.setattr(autostart.shutil, "which", lambda name: str(script))
+    return script
+
+
 class TestLauncherCommand:
     """启动命令解析测试"""
 
-    def test_prefers_installed_script(self, monkeypatch) -> None:
-        monkeypatch.setattr(autostart.shutil, "which", lambda name: f"/opt/bin/{name}")
+    def test_prefers_installed_script(self, monkeypatch, tmp_path) -> None:
+        script = _install_fake_script(monkeypatch, tmp_path)
         monkeypatch.setattr(sys, "platform", "linux")
-        assert autostart.launcher_command() == ["/opt/bin/translate-gadget"]
+        assert autostart.launcher_command() == [str(script)]
 
-    def test_falls_back_to_module(self, monkeypatch) -> None:
+    def test_installed_script_may_be_symlinked_into_place(self, monkeypatch, tmp_path) -> None:
+        """uv tool install 之类会把真身放在用户级目录下，软链进 PATH，仍应采信"""
+        target = tmp_path / "tools" / "pkg" / "bin" / autostart.APP_ID
+        target.parent.mkdir(parents=True)
+        target.write_text("#!/bin/sh\n", encoding="utf-8")
+        target.chmod(0o755)
+        link = tmp_path / "bin" / autostart.APP_ID
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(target)
+        monkeypatch.setattr(autostart.site, "getuserbase", lambda: str(tmp_path))
+        monkeypatch.setattr(autostart.shutil, "which", lambda name: str(link))
+        monkeypatch.setattr(sys, "platform", "linux")
+        assert autostart.launcher_command() == [str(link)]
+
+    def test_script_outside_install_dirs_is_ignored(self, monkeypatch, tmp_path) -> None:
+        """PATH 上排在前面的一份同名文件，不属于本安装就不能登记"""
+        alien = Path("/opt/somebody-elses-bin") / autostart.APP_ID
+        monkeypatch.setattr(autostart.shutil, "which", lambda name: str(alien))
+        monkeypatch.setattr(autostart.site, "getuserbase", lambda: str(tmp_path))
+        monkeypatch.setattr(sys, "platform", "linux")
+        assert autostart.launcher_command() == [sys.executable, "-m", "translate_gadget"]
+
+    def test_world_writable_script_is_ignored(self, monkeypatch, tmp_path) -> None:
+        _install_fake_script(monkeypatch, tmp_path, mode=0o757)
+        monkeypatch.setattr(sys, "platform", "linux")
+        assert autostart.launcher_command() == [sys.executable, "-m", "translate_gadget"]
+
+    def test_script_in_world_writable_dir_is_ignored(self, monkeypatch, tmp_path) -> None:
+        _install_fake_script(monkeypatch, tmp_path)
+        (tmp_path / "bin").chmod(0o777)
+        monkeypatch.setattr(sys, "platform", "linux")
+        assert autostart.launcher_command() == [sys.executable, "-m", "translate_gadget"]
+
+    def test_group_writable_by_own_group_is_accepted(self, monkeypatch, tmp_path) -> None:
+        """Ubuntu 下 ~/.local 是 775 且属组即自己的私有组，不该因此误判"""
+        script = _install_fake_script(monkeypatch, tmp_path, mode=0o775)
+        os.chmod(script, 0o775)
+        monkeypatch.setattr(sys, "platform", "linux")
+        assert autostart.launcher_command() == [str(script)]
+
+    def test_dangling_script_is_ignored(self, monkeypatch, tmp_path) -> None:
+        """旧虚拟环境删干净后留下的空链接，登记了也起不来"""
+        link = tmp_path / "bin" / autostart.APP_ID
+        link.parent.mkdir(parents=True)
+        link.symlink_to(tmp_path / "gone" / autostart.APP_ID)
+        monkeypatch.setattr(autostart.site, "getuserbase", lambda: str(tmp_path))
+        monkeypatch.setattr(autostart.shutil, "which", lambda name: str(link))
+        monkeypatch.setattr(sys, "platform", "linux")
+        assert autostart.launcher_command() == [sys.executable, "-m", "translate_gadget"]
+
+    def test_falls_back_to_module(self, monkeypatch, tmp_path) -> None:
         monkeypatch.setattr(autostart.shutil, "which", lambda name: None)
         monkeypatch.setattr(sys, "platform", "linux")
         assert autostart.launcher_command() == [sys.executable, "-m", "translate_gadget"]
@@ -52,14 +114,12 @@ class TestDesktopEntry:
 
     def test_enable_writes_entry(self, monkeypatch, tmp_path) -> None:
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-        monkeypatch.setattr(
-            autostart.shutil, "which", lambda name: "/home/u/.local/bin/translate-gadget"
-        )
+        script = _install_fake_script(monkeypatch, tmp_path)
 
         assert autostart._linux_set_enabled(True) is True
         text = autostart.desktop_entry_path().read_text(encoding="utf-8")
         assert "Type=Application" in text
-        assert "Exec=/home/u/.local/bin/translate-gadget" in text
+        assert f"Exec={script}" in text
         assert "X-GNOME-Autostart-enabled=true" in text
 
     def test_enable_then_disable(self, monkeypatch, tmp_path) -> None:
@@ -123,8 +183,11 @@ class TestWindowsRegistry:
     """Windows 注册表启动项测试，用假 winreg 覆盖，非 Windows 平台也能跑"""
 
     def test_enable_then_disable(self, monkeypatch) -> None:
+        # 命令行拼接是本用例的重点，启动器的可信性由 TestLauncherCommand 覆盖；
+        # 固定成 linux 分支，免得在 Windows 上改走 pythonw 而对不上
+        monkeypatch.setattr(sys, "platform", "linux")
         monkeypatch.setattr(
-            autostart.shutil, "which", lambda name: r"C:\Tools\translate-gadget.exe"
+            autostart, "_installed_script", lambda: r"C:\Tools\translate-gadget.exe"
         )
         reg = FakeWinreg()
         assert autostart._windows_is_enabled(reg) is False
